@@ -1,0 +1,39 @@
+/**
+ * شريط «غير متصل» أعلى التطبيق: كل شيء يعمل ويُحفظ على الجهاز، ويُرفع وحده عند عودة الإنترنت.
+ * عند العودة: «عاد الاتصال — تُرفع تغييراتك» ثم يختفي.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { View } from 'react-native';
+import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { arDigits } from '@nahj/shared';
+import { useSyncStatus } from '@/data/sync';
+import { useOnline } from '@/lib/online';
+import { Icon } from './icon';
+import { T } from './ui';
+
+export function OfflineBanner() {
+  const online = useOnline();
+  const sync = useSyncStatus();
+  const insets = useSafeAreaInsets();
+  const [back, setBack] = useState(false);
+  const was = useRef(online);
+  useEffect(() => {
+    if (online && !was.current) { setBack(true); const t = setTimeout(() => setBack(false), 3500); was.current = online; return () => clearTimeout(t); }
+    was.current = online;
+  }, [online]);
+  if (online && !back) return null;
+  const bg = online ? '#0B6B4B' : '#3B3A35';
+  const text = online
+    ? (sync.state === 'syncing' ? 'عاد الاتصال — تُرفع تغييراتك…' : 'عاد الاتصال — كل شيء محفوظ')
+    : `غير متصل — كل شيء يعمل، وتُحفظ تغييراتك${sync.pending ? ` (${arDigits(sync.pending)})` : ''} وتُرفع عند الاتصال`;
+  return (
+    <Animated.View entering={FadeInUp.duration(180)} exiting={FadeOutUp.duration(180)} pointerEvents="none"
+      style={{ position: 'absolute', top: insets.top + 6, left: 12, right: 12, zIndex: 900, alignItems: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: bg, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18, maxWidth: 520, opacity: 0.96 }}>
+        <Icon name={online ? 'cloud' : 'cloud-off'} size={15} color="#FFFFFF" />
+        <T size={12} weight="bold" color="#FFFFFF" style={{ flexShrink: 1 }} lines={2}>{text}</T>
+      </View>
+    </Animated.View>
+  );
+}

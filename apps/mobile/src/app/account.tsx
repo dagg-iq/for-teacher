@@ -50,10 +50,10 @@ function Signed({ email }: { email: string | null }) {
       {sync.state === 'waiting' ? <Waiting account={sync.account} /> : null}
       <Card style={{ gap: 10 }}>
         <Row>
-          <Icon name={sync.state === 'error' ? 'cloud-off' : 'cloud'} size={24} color={sync.state === 'error' ? '#C8312B' : '#0B6B4B'} />
+          <Icon name={sync.state === 'error' || sync.state === 'offline' ? 'cloud-off' : 'cloud'} size={24} color={sync.state === 'error' ? '#C8312B' : sync.state === 'offline' ? '#9A6400' : '#0B6B4B'} />
           <View style={{ flex: 1 }}>
-            <T weight="bold" size={16}>{sync.state === 'syncing' ? 'تجري المزامنة…' : sync.state === 'error' ? 'تعذّرت المزامنة' : sync.state === 'waiting' ? 'المزامنة متوقفة مؤقتاً' : 'متزامن'}</T>
-            <T dim size={13}>{sync.state === 'error' ? sync.error : sync.lastSync ? `آخر مزامنة ${timeAgo(new Date(sync.lastSync))}` : 'لم تتم بعد'}{sync.pending ? ` · ${sync.pending} تغيير ينتظر` : ''}</T>
+            <T weight="bold" size={16}>{sync.state === 'syncing' ? 'تجري المزامنة…' : sync.state === 'error' ? 'تعذّرت المزامنة' : sync.state === 'waiting' ? 'المزامنة متوقفة مؤقتاً' : sync.state === 'offline' ? 'غير متصل بالإنترنت' : 'متزامن'}</T>
+            <T dim size={13}>{sync.state === 'error' ? sync.error : sync.state === 'offline' ? 'تُحفظ تغييراتك على الجهاز وتُرفع تلقائياً عند الاتصال' : sync.lastSync ? `آخر مزامنة ${timeAgo(new Date(sync.lastSync))}` : 'لم تتم بعد'}{sync.pending ? ` · ${sync.pending} تغيير ينتظر` : ''}</T>
           </View>
         </Row>
         <Button title="زامن الآن" icon="refresh" loading={busy || sync.state === 'syncing'} onPress={async () => { setBusy(true); await syncNow(); setBusy(false); }} />

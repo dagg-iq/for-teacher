@@ -4,7 +4,7 @@ import { AppState, Platform, View } from 'react-native';
 import { toast } from '@/lib/toast';
 import { useTheme } from '@/lib/theme';
 import {
-  applyOta, cancelDownload, checkForApk, fetchOta, installDownloaded, startDownload, useDownload, type UpdateInfo,
+  applyOta, cancelDownload, checkForApk, fetchOta, installDownloaded, listenUpdateTaps, startDownload, useDownload, type UpdateInfo,
 } from '@/lib/updater';
 import { Icon } from './icon';
 import { Sheet } from './sheet';
@@ -32,6 +32,16 @@ export function UpdateSheet() {
     });
     return () => { clearTimeout(t); sub.remove(); };
   }, []);
+
+  // اكتمل التنزيل في الخلفية: نعرض شاشة التثبيت مباشرة
+  const d = useDownload();
+  useEffect(() => {
+    if (d.status !== 'ready' || !d.version) return;
+    if (!apk) checkForApk().then((u) => u && u.version === d.version && setApk(u)).catch(() => {});
+    // التطبيق أمامك: تُفتح شاشة تثبيت أندرويد مباشرة (وإلا فإشعار «جاهز» يفتحها)
+    if (AppState.currentState === 'active') installDownloaded(d.version).catch(() => {});
+  }, [d.status, d.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => listenUpdateTaps(), []);
 
   if (apk) return <ApkSheet info={apk} onClose={() => setApk(null)} />;
   return (
@@ -65,7 +75,7 @@ export function ApkSheet({ info, onClose }: { info: UpdateInfo; onClose: () => v
         <T dim center size={14}>النسخة {arDigits(info.version)}{info.sizeMb ? ` · ${arDigits(info.sizeMb)} ميغابايت` : ''}. تُثبَّت فوق الحالية ولا تضيع بياناتك.</T>
         {info.notes ? <T size={13} center>{info.notes}</T> : null}
         <View style={{ alignSelf: 'stretch', marginTop: 6 }}><DownloadStatus info={info} /></View>
-        <Button title="لاحقاً" variant="ghost" small onPress={onClose} />
+        <LaterOrBackground version={info.version} onClose={onClose} />
       </View>
     </Sheet>
   );
@@ -102,4 +112,18 @@ export function DownloadStatus({ info }: { info: UpdateInfo }) {
     );
   }
   return <Button title="تثبيت الآن" icon="check" onPress={() => installDownloaded(info.version).catch((e) => toast(e instanceof Error ? e.message : 'تعذّر فتح التثبيت'))} />;
+}
+
+/** أثناء التنزيل: «أكمل في الخلفية» (يستمر مع إشعار تقدّم)، وإلا «لاحقاً» */
+function LaterOrBackground({ version, onClose }: { version: number; onClose: () => void }) {
+  const d = useDownload();
+  if (d.status === 'downloading' && d.version === version) {
+    return (
+      <View style={{ alignSelf: 'stretch', gap: 4 }}>
+        <Button title="أكمل في الخلفية" icon="download" variant="secondary" onPress={() => { onClose(); toast('يكمل التنزيل في الخلفية — ستصلك رسالة حين يجهز', { icon: 'check' }); }} />
+        <T dim size={12} center>استعمل التطبيق أو هاتفك عادياً؛ التقدّم يظهر في الإشعارات.</T>
+      </View>
+    );
+  }
+  return <Button title="لاحقاً" variant="ghost" small onPress={onClose} />;
 }
