@@ -48,3 +48,27 @@ begin
     end if;
   end loop;
 end $$;
+
+-- «حذف بياناتي» يشمل الأوراق والبنك
+create or replace function public.delete_my_data() returns void
+language plpgsql security invoker set search_path = public as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  delete from public.grades where owner_id = uid;
+  delete from public.attendance where owner_id = uid;
+  delete from public.student_notes where owner_id = uid;
+  delete from public.students where owner_id = uid;
+  delete from public.gradebooks where owner_id = uid;
+  delete from public.slots where owner_id = uid;
+  delete from public.tasks where owner_id = uid;
+  delete from public.lesson_plans where owner_id = uid;
+  delete from public.exams where owner_id = uid;
+  delete from public.bank_items where owner_id = uid;
+  delete from public.sections where owner_id = uid;
+  delete from public.classes where owner_id = uid;
+  delete from public.teacher_settings where owner_id = uid;
+  delete from public.devices where owner_id = uid;
+end $$;
+revoke all on function public.delete_my_data() from public, anon;
+grant execute on function public.delete_my_data() to authenticated;
