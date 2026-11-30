@@ -71,12 +71,16 @@ jobs:
           FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
           ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'nahj-iq' }}
         run: |
           args=("FIREBASE_PROJECT_ID=$FIREBASE_PROJECT_ID")
           [ -n "$ADMIN_EMAILS" ] && args+=("ADMIN_EMAILS=$ADMIN_EMAILS") || echo "::warning::السر ADMIN_EMAILS غير مضاف — لا أحد يستطيع دخول لوحة الإدارة"
           [ -n "$PUSH_SECRET" ] && args+=("PUSH_SECRET=$PUSH_SECRET")
           [ -n "$GROQ_API_KEY" ] && args+=("GROQ_API_KEY=$GROQ_API_KEY") || echo "::warning::السر GROQ_API_KEY غير مضاف — التعرّف السحابي على الكلام معطّل (يُستعمل التعرّف داخل الجهاز)"
+          [ -n "$GEMINI_API_KEY" ] && args+=("GEMINI_API_KEY=$GEMINI_API_KEY") || echo "::warning::السر GEMINI_API_KEY غير مضاف — المساعد الذكي لإنشاء الأسئلة معطّل"
+          [ -n "$GEMINI_MODEL" ] && args+=("GEMINI_MODEL=$GEMINI_MODEL")
           [ -n "$FCM_SERVICE_ACCOUNT" ] && args+=("FCM_SERVICE_ACCOUNT=$FCM_SERVICE_ACCOUNT")
           # CLI 3 يحتاج --yes وإلا لا يحفظ شيئاً (بلا خطأ)؛ أي فشل هنا يوقف النشر
           supabase secrets set --project-ref "$PROJECT_REF" --yes "${args[@]}"

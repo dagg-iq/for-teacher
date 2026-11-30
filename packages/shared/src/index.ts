@@ -10,3 +10,4 @@ export * from './theme';
 export * from './types';
 export * from './voice';
 export * from './sheet-import';
+export * from './exam';

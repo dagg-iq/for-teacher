@@ -129,6 +129,7 @@ async function run() {
 const TABLE_LABEL: Record<TableName, string> = {
   classes: 'الصفوف', sections: 'الشعب', students: 'الطلاب', gradebooks: 'السجلات', grades: 'الدرجات',
   attendance: 'الحضور', slots: 'الجدول', tasks: 'المهام', lesson_plans: 'التحضير', student_notes: 'الملاحظات',
+  exams: 'أوراق الأسئلة', bank_items: 'بنك الأسئلة',
 };
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e));

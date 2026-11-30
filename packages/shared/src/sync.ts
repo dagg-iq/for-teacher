@@ -64,6 +64,8 @@ export const SERVER_COLUMNS: Record<TableName, readonly string[]> = {
   tasks: ['id', 'title', 'note', 'kind', 'due', 'remind', 'done', 'section_id', 'created_at', 'updated_at', 'deleted'],
   lesson_plans: ['id', 'date', 'class_id', 'section_ids', 'title', 'objectives', 'materials', 'method', 'steps', 'evaluation', 'homework', 'done', 'created_at', 'updated_at', 'deleted'],
   student_notes: ['id', 'student_id', 'kind', 'text', 'date', 'created_at', 'updated_at', 'deleted'],
+  exams: ['id', 'title', 'grade', 'kind', 'total', 'doc', 'status', 'section_ids', 'created_at', 'updated_at', 'deleted'],
+  bank_items: ['id', 'kind', 'body', 'grade', 'unit', 'skill', 'difficulty', 'tags', 'used_in', 'created_at', 'updated_at', 'deleted'],
 };
 
 /** النصوص الإلزامية وحدّها الأقصى في الخادم (char_length between 1 and N) */
@@ -103,7 +105,7 @@ export function toServerRow(row: object, ownerId: string, table?: TableName): Re
   if (table === 'student_notes' && !['positive', 'negative', 'note'].includes(String(o.kind))) o.kind = 'note';
   if (table === 'students' && o.gender != null && o.gender !== 'm' && o.gender !== 'f') o.gender = null;
   // حقول الأعمدة الإلزامية في الخادم (not null): null صريحة تُحذف لتأخذ القيمة الافتراضية
-  for (const k of ['sort', 'hue', 'stage', 'subject', 'archived', 'pinned', 'done', 'kind', 'columns', 'result', 'section_ids']) if (o[k] === null) delete o[k];
+  for (const k of ['sort', 'hue', 'stage', 'subject', 'archived', 'pinned', 'done', 'kind', 'columns', 'result', 'section_ids', 'doc', 'body', 'status', 'tags', 'used_in', 'title', 'grade', 'total']) if (o[k] === null) delete o[k];
   return o;
 }
 

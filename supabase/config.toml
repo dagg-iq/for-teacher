@@ -33,3 +33,6 @@ verify_jwt = false
 # التعرّف السحابي على الكلام: تتحقق من المستخدم بنفسها
 [functions.transcribe]
 verify_jwt = false
+
+[functions.exam-assist]
+verify_jwt = false

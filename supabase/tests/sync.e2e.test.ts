@@ -5,7 +5,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
-import { fromServerRow, gradeId, SYNC_TABLES, TEMPLATES, toServerRow, uuid } from '../../packages/shared/src';
+import { buildExam, fromServerRow, gradeId, newItem, SYNC_TABLES, TEMPLATES, toServerRow, uuid } from '../../packages/shared/src';
 
 const URL = process.env.SUPABASE_TEST_URL;
 const ANON = process.env.SUPABASE_TEST_ANON;
@@ -34,6 +34,8 @@ run('sync against real Supabase', () => {
     const t = now();
     const base = { created_at: t, updated_at: t, deleted: false };
     const tpl = TEMPLATES[0].build();
+    const examId = uuid();
+    const exam = buildExam({ template: 'midyear', grade: 'int2', kind: 'midyear', total: 60, subject: 'English' });
     const cls = { id: uuid(), name: 'الخامس العلمي', stage: 'preparatory', subject: 'الفيزياء', hue: 0, sort: 0, ...base };
     const sec = { id: uuid(), class_id: cls.id, name: 'أ', sort: 0, ...base };
     const st = { id: uuid(), section_id: sec.id, name: 'أحمد علي', sort: 0, ...base };
@@ -52,6 +54,14 @@ run('sync against real Supabase', () => {
       tasks: [{ id: uuid(), title: 'امتحان', kind: 'exam', due: t, remind: 60, ...base }],
       lesson_plans: [{ id: uuid(), date: '2026-11-18', title: 'درس', section_ids: [sec.id], ...base }],
       student_notes: [{ id: uuid(), student_id: st.id, kind: 'positive', text: 'ممتاز', date: '2026-11-18', ...base }],
+      exams: [
+        { id: examId, title: 'امتحان نصف السنة', grade: 'int2', kind: 'midyear', total: 60, doc: exam, status: 'draft', section_ids: [sec.id], ...base },
+        { id: uuid(), title: 'قصير', grade: 'int1', kind: 'quiz', total: 20, doc: buildExam({ template: 'quiz', grade: 'int1', kind: 'quiz', total: 20 }), status: 'ready', ...base },
+      ],
+      bank_items: [
+        { id: uuid(), kind: 'mcq', body: { ...newItem('mcq'), stem: 'He ___ a doctor.', options: ['is', 'are'], answer: 0 }, grade: 'int2', tags: ['grammar'], used_in: [{ exam_id: examId, title: 'x', date: '2026-11-30' }], ...base },
+        { id: uuid(), kind: 'blank', body: { ...newItem('blank'), text: 'She ___ tea.', answers: ['likes'] }, ...base },
+      ],
     };
     for (const table of SYNC_TABLES) {
       const { error } = await a.c.from(table).upsert(rows[table].map((r) => toServerRow(r, a.id, table as (typeof SYNC_TABLES)[number])), { onConflict: 'id', defaultToNull: false });
@@ -67,6 +77,10 @@ run('sync against real Supabase', () => {
       const got = (data ?? []).map((r) => fromServerRow<{ id: string }>(r));
       expect(got.map((r) => r.id).sort()).toEqual(rows[table].map((r) => (r as { id: string }).id).sort());
     }
+    const { data: ex } = await a.c.from('exams').select('*').eq('id', examId).single();
+    expect(ex!.doc).toEqual(exam);
+    expect(Number(ex!.total)).toBe(60);
+    expect(ex!.section_ids).toEqual([sec.id]);
     const { data: g } = await a.c.from('grades').select('*');
     expect(g!.find((x) => x.value === 85.5)).toBeTruthy();
     expect(g!.find((x) => x.mark === 'absent')).toBeTruthy();
@@ -93,6 +107,10 @@ run('sync against real Supabase', () => {
     expect(dErr).toBeNull();
     const { data: none } = await a.c.from('grades').select('id');
     expect(none).toHaveLength(0);
+    const { data: noExams } = await a.c.from('exams').select('id');
+    expect(noExams).toHaveLength(0);
+    const { data: noBank } = await a.c.from('bank_items').select('id');
+    expect(noBank).toHaveLength(0);
   }, 60000);
 });
 
