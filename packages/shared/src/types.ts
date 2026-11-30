@@ -281,6 +281,8 @@ export const SYNC_TABLES = [
   'tasks',
   'lesson_plans',
   'student_notes',
+  'exams',
+  'bank_items',
 ] as const;
 
 export type TableName = (typeof SYNC_TABLES)[number];
@@ -296,6 +298,31 @@ export interface TableRow {
   tasks: Task;
   lesson_plans: LessonPlan;
   student_notes: StudentNote;
+  exams: ExamRow;
+  bank_items: BankItem;
+}
+
+/** ورقة امتحان (أداة إنشاء الأسئلة) — المحتوى كاملاً في doc */
+export interface ExamRow extends Base {
+  title: string;
+  grade: string;
+  kind: string;
+  total: number;
+  doc: import('./exam').ExamDoc;
+  status: 'draft' | 'ready' | 'printed';
+  section_ids?: string[];
+}
+
+/** عنصر في بنك الأسئلة */
+export interface BankItem extends Base {
+  kind: string;
+  body: import('./exam').ExamItem;
+  grade?: string | null;
+  unit?: string | null;
+  skill?: string | null;
+  difficulty?: 'easy' | 'medium' | 'hard' | null;
+  tags?: string[];
+  used_in?: { exam_id: string; title: string; date: string }[];
 }
 
 export const GOVERNORATES = [

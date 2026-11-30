@@ -157,3 +157,14 @@ reset role;
 do $$ begin
   if (select last_error from public.teacher_accounts where id = '22222222-2222-2222-2222-222222222222') is not null then raise exception 'error not cleared'; end if;
 end $$;
+-- أوراق الامتحان وبنك الأسئلة: لصاحبها فقط
+update public.teacher_accounts set status = 'approved' where id in ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);
+insert into public.exams (id, title, doc) values ('eeeeeeee-0000-0000-0000-000000000001', 'شهري', '{"v":1}');
+insert into public.bank_items (id, kind, body) values ('eeeeeeee-0000-0000-0000-000000000002', 'mcq', '{"stem":"x"}');
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
+do $$ begin
+  if (select count(*) from public.exams) <> 0 or (select count(*) from public.bank_items) <> 0 then raise exception 'B sees A exams'; end if;
+end $$;
+reset role;

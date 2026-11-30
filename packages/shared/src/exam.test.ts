@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import {
+  answerKey, buildExam, distributeMarks, examMarks, examVariant, matchOrder, newItem, orderWords, parsePasted, validateExam,
+  type BlankItem, type ExamDoc, type McqItem, type MatchItem, type OrderItem,
+} from './exam';
+
+const filled = (total = 60): ExamDoc => {
+  const d = buildExam({ template: 'monthly', grade: 'int3', kind: 'monthly1', total });
+  for (const q of d.questions) for (const p of q.parts) for (const it of p.items) {
+    if (it.kind === 'mcq') { it.stem = 'He ___ a doctor.'; it.options = ['is', 'are', 'am']; it.answer = 0; }
+    else if (it.kind === 'blank') { it.text = 'She ___ (go) to school.'; it.answers = ['goes']; }
+    else if ('text' in it) (it as { text: string }).text = 'Something';
+  }
+  for (const q of d.questions) for (const p of q.parts) if (p.box) p.box = ['a', 'b', 'c', 'd', 'e'];
+  return d;
+};
+
+describe('exam marks', () => {
+  for (const total of [100, 60, 50, 40, 20]) {
+    it(`template marks add up to ${total}`, () => {
+      expect(examMarks(buildExam({ template: 'monthly', grade: 'int1', kind: 'monthly1', total }))).toBe(total);
+      expect(examMarks(buildExam({ template: 'midyear', grade: 'int2', kind: 'midyear', total }))).toBe(total);
+      expect(examMarks(buildExam({ template: 'quiz', grade: 'int3', kind: 'quiz', total }))).toBe(total);
+    });
+  }
+  it('distributeMarks keeps integer marks and exact total', () => {
+    const d = distributeMarks(filled(60), 37);
+    expect(examMarks(d)).toBe(37);
+    for (const q of d.questions) for (const p of q.parts) expect(Number.isInteger(p.marks)).toBe(true);
+  });
+});
+
+describe('validation', () => {
+  it('a complete exam has no errors', () => {
+    expect(validateExam(filled()).filter((x) => x.level === 'error')).toEqual([]);
+  });
+  it('flags wrong total and missing answer', () => {
+    const d = filled();
+    d.questions[0].parts[0].marks += 3;
+    const mcqPart = d.questions[2].parts[0];
+    (mcqPart.items[0] as McqItem).options = ['', '', ''];
+    const errs = validateExam(d).filter((x) => x.level === 'error').map((x) => x.text).join(' | ');
+    expect(errs).toMatch(/لا يساوي الدرجة الكلية/);
+    expect(errs).toMatch(/خيارين/);
+  });
+});
+
+describe('variants', () => {
+  it('variant B keeps every MCQ answer correct and is deterministic', () => {
+    const d = filled();
+    for (const q of d.questions) for (const p of q.parts) p.items.forEach((it, i) => {
+      if (it.kind === 'mcq') { it.options = [`right${i}`, `w1${i}`, `w2${i}`, `w3${i}`]; it.answer = 0; }
+    });
+    const b1 = examVariant(d, 1); const b2 = examVariant(d, 1);
+    expect(JSON.stringify(b1)).toBe(JSON.stringify(b2));
+    for (const q of b1.questions) for (const p of q.parts) for (const it of p.items) {
+      if (it.kind === 'mcq') expect(it.options[it.answer]).toMatch(/^right/);
+    }
+    expect(JSON.stringify(examVariant(d, 0))).toBe(JSON.stringify(d));
+  });
+  it('variant keeps the passage first and the same items', () => {
+    const d = filled();
+    const b = examVariant(d, 2);
+    expect(b.questions[0].parts[0].items[0].kind).toBe('passage');
+    const ids = (x: ExamDoc) => x.questions.flatMap((q) => q.parts.flatMap((p) => p.items.map((i) => i.id))).sort();
+    expect(ids(b)).toEqual(ids(d));
+  });
+  it('match order is a real shuffle and the key maps back', () => {
+    const m = newItem('match') as MatchItem;
+    m.pairs = [{ a: 'big', b: 'large' }, { a: 'fast', b: 'quick' }, { a: 'happy', b: 'glad' }, { a: 'begin', b: 'start' }];
+    const ord = matchOrder(m, 0);
+    expect([...ord].sort()).toEqual([0, 1, 2, 3]);
+    expect(ord).not.toEqual([0, 1, 2, 3]);
+    const d: ExamDoc = { ...filled(), questions: [{ id: 'q', parts: [{ id: 'p', title: 'Match', marks: 4, items: [m] }] }], total: 4 };
+    const key = answerKey(d)[0].lines[0].answer;
+    // البند ١ (big) يقابل large، الموجودة في الموضع ord.indexOf(0)
+    expect(key.startsWith(`1-${String.fromCharCode(97 + ord.indexOf(0))}`)).toBe(true);
+  });
+  it('order words are shuffled but contain the same words', () => {
+    const o = newItem('order') as OrderItem;
+    o.sentence = 'My brother plays football every Friday.';
+    const w = orderWords(o);
+    expect(w.join(' ')).not.toBe('My brother plays football every Friday');
+    expect([...w].sort()).toEqual(['My', 'brother', 'plays', 'football', 'every', 'Friday'].sort());
+  });
+});
+
+describe('answer key', () => {
+  it('lists mcq letters and blank answers', () => {
+    const k = answerKey(filled());
+    const grammar = k.find((x) => x.question === 'Q3' && x.part === 'A')!;
+    expect(grammar.lines[0].answer).toBe('a) is');
+    expect(k.find((x) => x.question === 'Q3' && x.part === 'B')!.lines[0].answer).toBe('goes');
+  });
+});
+
+describe('smart paste', () => {
+  it('numbered MCQs with options on separate lines', () => {
+    const items = parsePasted('1- He ___ a teacher.\na) is\nb) are\nc) am\n2- They ___ students.\na) is\nb) are *\nc) am');
+    expect(items.map((i) => i.kind)).toEqual(['mcq', 'mcq']);
+    expect((items[1] as McqItem).answer).toBe(1);
+    expect((items[1] as McqItem).options).toEqual(['is', 'are', 'am']);
+  });
+  it('options on one line', () => {
+    const [m] = parsePasted('1. I ___ to Basra yesterday. a) go b) went c) gone');
+    expect(m.kind).toBe('mcq');
+    expect((m as McqItem).stem).toBe('I ___ to Basra yesterday.');
+    expect((m as McqItem).options).toEqual(['go', 'went', 'gone']);
+  });
+  it('blanks, true/false, rewrite, passage, short', () => {
+    const items = parsePasted([
+      '1- She …… (read) a book now.',
+      '2- Baghdad is the capital of Iraq. (T/F)',
+      '3- The boy broke the window. (Passive)',
+      '4- Where does Ali live?',
+    ].join('\n'));
+    expect(items.map((i) => i.kind)).toEqual(['blank', 'truefalse', 'rewrite', 'short']);
+    expect((items[0] as BlankItem).text).toBe('She _____ (read) a book now.');
+    const [p] = parsePasted('Ali lives in a small village near the river. '.repeat(8));
+    expect(p.kind).toBe('passage');
+  });
+  it('unnumbered lines become separate items', () => {
+    const items = parsePasted('What is your name?\nHow old are you?');
+    expect(items.length).toBe(2);
+  });
+});
