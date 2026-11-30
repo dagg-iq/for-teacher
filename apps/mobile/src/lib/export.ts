@@ -133,13 +133,13 @@ export async function exportAttendanceXlsx(sectionId: string) {
   const days = attendanceDays(sectionId).reverse();
   const rows = all('attendance').filter((a) => a.section_id === sectionId);
   const map = new Map(rows.map((a) => [`${a.student_id}|${a.date}`, a.status]));
-  const short = { present: '✓', absent: 'غ', late: 'م', excused: 'ج' } as const;
+  const full = { present: 'حاضر', absent: 'غائب', late: 'متأخر', excused: 'مُجاز' } as const;
   const aoa: (string | number | null)[][] = [
-    [`سجل الحضور — ${h.section}`], ['✓ حاضر   غ غائب   م متأخر   ج مُجاز'], [],
+    [`سجل الحضور — ${h.section}`], [],
     ['ت', 'اسم الطالب', ...days.map((d) => formatNumericDate(parseIsoDay(d), false)), 'الغيابات', 'التأخير'],
     ...students.map((s, i) => {
       const st = days.map((d) => map.get(`${s.id}|${d}`));
-      return [i + 1, s.name, ...st.map((x) => (x ? short[x] : '')), st.filter((x) => x === 'absent').length, st.filter((x) => x === 'late').length];
+      return [i + 1, s.name, ...st.map((x) => (x ? full[x] : '')), st.filter((x) => x === 'absent').length, st.filter((x) => x === 'late').length];
     }),
   ];
   await saveAndShare(`حضور ${h.section}.xlsx`, workbook([{ name: 'الحضور', rows: aoa, widths: [5, 30, ...days.map(() => 12), 9, 9] }]), XLSX_MIME);

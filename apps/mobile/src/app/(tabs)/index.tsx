@@ -38,7 +38,7 @@ export default function Home() {
             {title ? <T size={15} color={c.heroInk2} weight="medium" lines={1} style={{ marginTop: -4 }}>{title}{p?.school ? ` · ${p.school}` : ''}</T> : null}
           </View>
           <Row gap={8}>
-            <BandButton icon={sync.state === 'error' ? 'cloud-off' : 'cloud'} label="الحساب والمزامنة" onPress={() => router.push('/account')} />
+            <BandButton icon={sync.state === 'error' || sync.state === 'offline' ? 'cloud-off' : 'cloud'} label="الحساب والمزامنة" onPress={() => router.push('/account')} />
             <BandButton icon="settings" label="الإعدادات" onPress={() => router.push('/settings')} />
           </Row>
         </Row>

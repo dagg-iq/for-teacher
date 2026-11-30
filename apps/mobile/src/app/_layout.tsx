@@ -23,6 +23,7 @@ import { SignInGate, WaitingGate } from '@/components/gate';
 import { AppLock } from '@/lib/applock';
 import { useImmersiveNavBar } from '@/lib/navbar';
 import { NotifyPrompt } from '@/components/notify-prompt';
+import { OfflineBanner } from '@/components/offline-banner';
 import { isConfigured } from '@/lib/supabase';
 import { DialogHost } from '@/lib/dialog';
 import { useClassReminders } from '@/lib/notify';
@@ -174,6 +175,7 @@ function Navigator() {
         {ready && introDone ? (IS_DESKTOP ? <DesktopUpdate /> : <UpdateSheet />) : null}
         {ready && introDone && !gate && !needRestore && hasProfile ? <NotifyPrompt uid={sessionUid} /> : null}
         {!introDone ? <Intro ready={ready} onDone={() => { setIntroDone(true); cleanOldApks(); }} /> : null}
+        {ready && !gate && isConfigured && session ? <OfflineBanner /> : null}
         <ToastHost />
         <DialogHost />
         <AppLock />

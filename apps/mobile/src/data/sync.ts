@@ -8,6 +8,7 @@ import { chunk, fromServerRow, SYNC_TABLES, toServerRow, type Base, type TableNa
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { SYNC_BACKEND } from '@/lib/config';
+import { isOnline, onConnectivity } from '@/lib/online';
 import { isConfigured, supabase } from '@/lib/supabase';
 import { backend } from './backends';
 import { maybeAutoBackup } from './cloud-backup';
@@ -15,7 +16,7 @@ import { getSettings, onLocalChange, syncState } from './db';
 
 export type AccountStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 /** waiting: الحساب لم يُفعّله المدير بعد (أو موقوف) — البيانات تبقى على الجهاز حتى التفعيل */
-export type SyncStatus = { state: 'off' | 'idle' | 'syncing' | 'error' | 'waiting'; lastSync: string | null; error?: string; pending: number; account?: AccountStatus };
+export type SyncStatus = { state: 'off' | 'idle' | 'syncing' | 'error' | 'waiting' | 'offline'; lastSync: string | null; error?: string; pending: number; account?: AccountStatus };
 
 let status: SyncStatus = { state: isConfigured ? 'idle' : 'off', lastSync: null, pending: 0 };
 const listeners = new Set<() => void>();
@@ -37,6 +38,7 @@ class Stale extends Error {}
 
 export function syncNow(): Promise<void> {
   if (!isConfigured || !userId) return Promise.resolve();
+  if (!isOnline()) { set({ state: 'offline', error: undefined }); return Promise.resolve(); }
   if (running) return running;
   running = run().finally(() => { running = null; });
   return running;
@@ -118,8 +120,8 @@ async function run() {
   } catch (e) {
     if (e instanceof Stale) return;
     const msg = errText(e);
-    const offline = /fetch|network/i.test(msg);
-    set({ state: 'error', error: offline ? 'لا يوجد اتصال بالإنترنت' : msg });
+    const offline = /fetch|network|timeout|abort/i.test(msg) || !isOnline();
+    set(offline ? { state: 'offline', error: undefined } : { state: 'error', error: msg });
     if (!offline && userId) reportError(userId, msg);
   }
 }
@@ -226,9 +228,12 @@ export function startSync(uid: string | null): () => void {
   const sub = AppState.addEventListener('change', (s) => { if (s === 'active') syncNow(); });
   const interval = setInterval(() => { syncNow(); }, 5 * 60 * 1000);
   const offLive = listenLive(uid);
+  // عودة الإنترنت: رفع ما تغيّر بلا اتصال فوراً
+  const offNet = onConnectivity((on) => { if (on) syncNow(); });
   return () => {
     offChange();
     offLive();
+    offNet();
     sub.remove();
     clearInterval(interval);
     if (timer) clearTimeout(timer);

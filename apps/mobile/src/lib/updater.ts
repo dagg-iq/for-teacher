@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DownloadTask, File, Paths } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
+import * as Notifications from 'expo-notifications';
 import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { BUILD_NUMBER, SITE_URL } from './config';
@@ -88,6 +89,62 @@ let cancelled = false;
 function setState(next: Partial<DownloadState>) {
   state = { ...state, ...next };
   listeners.forEach((l) => l());
+  notifyProgress();
+}
+
+// ── إشعار التحديث: شريط تقدّم أثناء التنزيل (يعمل والتطبيق في الخلفية)، ثم «جاهز — اضغط للتثبيت»
+const NOTE_ID = 'nahj-update';
+let lastNote = { pct: -1, at: 0, status: '' };
+let channelReady = false;
+const AR = '٠١٢٣٤٥٦٧٨٩';
+const ar = (n: number | string) => String(n).replace(/[0-9]/g, (d) => AR[Number(d)]);
+function bar(p: number) {
+  const n = 14;
+  const f = Math.round(p * n);
+  return '▰'.repeat(f) + '▱'.repeat(n - f);
+}
+async function postNote(title: string, body: string, ongoing: boolean, data: Record<string, unknown> = {}) {
+  if (Platform.OS !== 'android') return;
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    if (!perm.granted) return;
+    if (!channelReady) {
+      await Notifications.setNotificationChannelAsync('update', {
+        name: 'تحديث التطبيق', importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0], enableVibrate: false, showBadge: false,
+      });
+      channelReady = true;
+    }
+    await Notifications.scheduleNotificationAsync({
+      identifier: NOTE_ID,
+      content: { title, body, data: { ...data, kind: 'update' }, sticky: ongoing, autoDismiss: !ongoing, priority: Notifications.AndroidNotificationPriority.LOW },
+      trigger: { channelId: 'update' } as never,
+    });
+  } catch { /* الإشعار تحسين فقط */ }
+}
+function notifyProgress() {
+  const s = state;
+  if (s.status === 'downloading') {
+    const pct = s.total ? Math.min(1, s.received / s.total) : 0;
+    const now = Date.now();
+    if (lastNote.status === 'downloading' && Math.abs(pct - lastNote.pct) < 0.03 && now - lastNote.at < 4000) return;
+    lastNote = { pct, at: now, status: 'downloading' };
+    postNote(`جارٍ تنزيل تحديث نَهج ${ar(s.version)}`, `${bar(pct)}  ${ar(Math.round(pct * 100))}%`, true);
+  } else if (s.status !== lastNote.status) {
+    lastNote = { pct: -1, at: Date.now(), status: s.status };
+    if (s.status === 'ready') postNote('التحديث جاهز للتثبيت ✓', 'اضغط هنا لتثبيت النسخة الجديدة — بياناتك تبقى كما هي', false, { action: 'install', version: s.version });
+    else if (s.status === 'error') postNote('تعذّر تنزيل التحديث', 'افتح نَهج وأعد المحاولة', false);
+    else Notifications.dismissNotificationAsync(NOTE_ID).catch(() => {});
+  }
+}
+
+/** الضغط على إشعار «جاهز للتثبيت» يفتح شاشة التثبيت */
+export function listenUpdateTaps(): () => void {
+  if (Platform.OS !== 'android') return () => {};
+  const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+    const d = r.notification.request.content.data as { kind?: string; action?: string; version?: number };
+    if (d?.kind === 'update' && d.action === 'install') installDownloaded(d.version ?? state.version).catch(() => {});
+  });
+  return () => sub.remove();
 }
 
 /** حالة التحميل عامة: تبقى إن أُغلقت النافذة أو انتقل المدرس لشاشة أخرى */

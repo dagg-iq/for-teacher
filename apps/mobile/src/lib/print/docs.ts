@@ -255,7 +255,8 @@ export function studentDoc(studentId: string, ex: Extras): PrintDoc {
 }
 
 // ------------------------------------------------------------------ سجل الحضور
-const SHORT: Record<AttendanceStatus, string> = { present: '✓', absent: 'غ', late: 'م', excused: 'ج' };
+/** الحالة مكتوبة كاملة في الطباعة (لا اختصارات) */
+const FULL: Record<AttendanceStatus, string> = { present: 'حاضر', absent: 'غائب', late: 'متأخر', excused: 'مُجاز' };
 
 export function attendanceDoc(sectionId: string, ex: Extras): PrintDoc {
   const students = studentsOf(sectionId);
@@ -266,10 +267,10 @@ export function attendanceDoc(sectionId: string, ex: Extras): PrintDoc {
   const rows = all('attendance').filter((a) => a.section_id === sectionId && a.date >= from);
   const map = new Map(rows.map((a) => [`${a.student_id}|${a.date}`, a.status]));
   const dd = (d: string) => arDigits(`${d.slice(8)}/${d.slice(5, 7)}`);
-  const grid = table(['ت', 'اسم الطالب', ...days.map(dd), 'غ', 'م', 'ج'], students.map((s, i) => {
+  const grid = table(['ت', 'اسم الطالب', ...days.map(dd), 'الغياب', 'التأخير', 'الإجازة'], students.map((s, i) => {
     const st = days.map((d) => map.get(`${s.id}|${d}`));
     const c = (k: AttendanceStatus) => st.filter((x) => x === k).length;
-    return [td(arDigits(i + 1)), td(esc(s.name), 'name'), ...st.map((x) => td(x ? SHORT[x] : '', x === 'absent' ? 'fail' : '')), td(arDigits(c('absent')), c('absent') ? 'fail' : ''), td(arDigits(c('late'))), td(arDigits(c('excused')))];
+    return [td(arDigits(i + 1)), td(esc(s.name), 'name'), ...st.map((x) => td(x ? FULL[x] : '', `day${x === 'absent' ? ' fail' : x === 'present' ? ' ok' : ''}`)), td(arDigits(c('absent')), c('absent') ? 'fail' : ''), td(arDigits(c('late'))), td(arDigits(c('excused')))];
   }));
   const log = days.slice().reverse().map((d) => {
     const ab = students.filter((s) => map.get(`${s.id}|${d}`) === 'absent').map((s) => esc(s.name));
@@ -282,9 +283,9 @@ export function attendanceDoc(sectionId: string, ex: Extras): PrintDoc {
   const rangeLabel = range === 'month' ? 'الشهر الحالي' : range === 'week' ? 'آخر ٧ أيام' : 'كل الأيام';
   return {
     kind: 'attendance', title: 'سجل الحضور والغياب', subtitle: `${sectionLabel(sectionId)} — ${rangeLabel}`, fileName: `حضور ${sectionLabel(sectionId)}`,
-    sectionId, wide: days.length > 8,
+    sectionId, wide: days.length > 6,
     blocks: [
-      { id: 'legend', title: 'دليل الرموز', html: '<div class="atom para muted">✓ حاضر · غ غائب · م متأخر · ج مُجاز</div>' },
+      { id: 'legend', title: 'ملاحظة', on: false, html: '<div class="atom para muted">الأعمدة الأخيرة: عدد أيام الغياب والتأخير والإجازة في المدة.</div>' },
       { id: 'grid', title: 'جدول الأيام', empty: days.length ? null : 'لا أيام مسجّلة في المدة', html: grid },
       { id: 'totals', title: 'الأكثر غياباً', empty: totals.length ? null : 'لا غيابات', html: `${h3('الأكثر غياباً')}${table(['ت', 'اسم الطالب', 'غائب', 'متأخر'], totals.map((x, i) => [td(arDigits(i + 1)), td(esc(x.s.name), 'name'), td(arDigits(x.a), x.a >= 5 ? 'fail' : ''), td(arDigits(x.l))]))}` },
       { id: 'log', title: 'سجل الأيام (الغائبون بالأسماء)', on: false, empty: days.length ? null : 'لا أيام مسجّلة', html: `${h3('سجل الأيام')}${table(['اليوم', 'الغائبون', 'المتأخرون', 'المجازون'], log)}` },

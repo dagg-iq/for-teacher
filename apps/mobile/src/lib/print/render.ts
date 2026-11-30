@@ -154,6 +154,8 @@ function themeCss(style: PrintStyle) {
   table.t td.name{text-align:right;white-space:${style.nameWrap ? 'normal;min-width:30mm' : 'nowrap'}}
   table.t td.txt{text-align:right}
   table.t td.mark{color:#8A4700}
+  table.t td.day{font-size:.82em;white-space:nowrap;padding-left:2px;padding-right:2px}
+  table.t td.day.ok{color:#5C6B66}
   ${zebra ? 'table.t tbody tr:nth-child(even) td{background:#F6F6F3}' : ''}
   ${fail}`;
   const themes: Record<PrintStyle['theme'], string> = {
