@@ -10,9 +10,10 @@ import { all, get, getSettings, getTimetable } from '@/data/db';
 import {
   absencesOf, attendanceDays, booksOfSection, deciderOf, sectionLabel, sectionReport, sheetOf, studentsOf,
 } from '@/data/queries';
+import { examDoc } from './exam';
 import { esc, type ExtraDef, type PrintBlock, type PrintDoc } from './render';
 
-export type DocKind = 'book' | 'report' | 'list' | 'student' | 'attendance' | 'timetable' | 'plan';
+export type DocKind = 'book' | 'report' | 'list' | 'student' | 'attendance' | 'timetable' | 'plan' | 'exam';
 
 export const DOC_LABEL: Record<DocKind, string> = {
   book: 'سجل الدرجات',
@@ -22,6 +23,7 @@ export const DOC_LABEL: Record<DocKind, string> = {
   attendance: 'سجل الحضور',
   timetable: 'جدول الحصص',
   plan: 'التحضير اليومي',
+  exam: 'ورقة الأسئلة',
 };
 
 type Extras = Record<string, number | boolean | string>;
@@ -356,6 +358,7 @@ export function buildDoc(kind: DocKind, id: string | undefined, ex: Extras): Pri
     case 'attendance': return attendanceDoc(id!, ex);
     case 'timetable': return timetableDoc();
     case 'plan': return planDoc(id!);
+    case 'exam': return examDoc(id!, ex);
   }
 }
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  normalizeAiItems, stripEmpty, isEmptyItem,
   answerKey, buildExam, distributeMarks, examMarks, examVariant, matchOrder, newItem, orderWords, parsePasted, validateExam,
-  type BlankItem, type ExamDoc, type McqItem, type MatchItem, type OrderItem,
+  type BlankItem, type ExamDoc, type ExamItem, type McqItem, type MatchItem, type OrderItem,
 } from './exam';
 
 const filled = (total = 60): ExamDoc => {
@@ -122,5 +123,48 @@ describe('smart paste', () => {
   it('unnumbered lines become separate items', () => {
     const items = parsePasted('What is your name?\nHow old are you?');
     expect(items.length).toBe(2);
+  });
+});
+
+describe('normalizeAiItems', () => {
+  it('keeps valid items and drops broken ones', () => {
+    const items = normalizeAiItems({ items: [
+      { kind: 'mcq', stem: 'He ___ a doctor.', options: ['is', 'are', 'am'], answer: 'is' },
+      { kind: 'mcq', stem: 'Bad', options: ['x'], answer: 0 },
+      { kind: 'mcq', stem: 'She ___ tea.', options: ['like', 'likes'], answer: 'b' },
+      { kind: 'truefalse', text: 'Ali is ten.', answer: 'False', correction: 'Ali is twelve.' },
+      { kind: 'blank', text: 'They …… football.', answers: ['play'] },
+      { kind: 'match', pairs: [{ a: 'hot', b: 'cold' }, { a: 'big', b: 'small' }, { a: '', b: 'x' }] },
+      { kind: 'order', sentence: 'My brother plays football.' },
+      { kind: 'rewrite', text: 'The boy broke the window.', direction: 'Passive', answer: 'The window was broken by the boy.' },
+      { kind: 'weird', text: 'note' },
+      null, 'x',
+    ] });
+    expect(items.map((i) => i.kind)).toEqual(['mcq', 'mcq', 'truefalse', 'blank', 'match', 'order', 'rewrite', 'free']);
+    expect(items[0]).toMatchObject({ answer: 0 });
+    expect(items[1]).toMatchObject({ answer: 1 });
+    expect(items[2]).toMatchObject({ answer: false, correction: 'Ali is twelve.' });
+    expect(items[3]).toMatchObject({ text: 'They ___ football.', answers: ['play'] });
+    expect((items[4] as { pairs: unknown[] }).pairs).toHaveLength(2);
+    expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
+  });
+  it('accepts a bare array and rejects garbage', () => {
+    expect(normalizeAiItems([{ kind: 'short', text: 'Where?', lines: 99 }])[0]).toMatchObject({ lines: 6 });
+    expect(normalizeAiItems('nope')).toEqual([]);
+    expect(normalizeAiItems(undefined)).toEqual([]);
+  });
+});
+
+describe('stripEmpty', () => {
+  it('drops untouched template items but keeps written ones', () => {
+    const doc = buildExam({ template: 'monthly', grade: 'int2', kind: 'monthly1', total: 50 });
+    const filled = { ...newItem('mcq'), stem: 'He ___ a doctor.', options: ['is', 'are'], answer: 0 } as ExamItem;
+    doc.questions[0].parts[0].items.push(filled);
+    const s = stripEmpty(doc);
+    const all = s.questions.flatMap((q) => q.parts.flatMap((p) => p.items));
+    expect(all).toHaveLength(1);
+    expect(isEmptyItem(newItem('match'))).toBe(true);
+    expect(isEmptyItem(filled)).toBe(false);
+    expect(examMarks(s)).toBe(examMarks(doc));
   });
 });

@@ -273,7 +273,7 @@ export function answerKey(doc: ExamDoc, variant = 0): { question: string; part: 
       n++;
       const label = String(n);
       switch (it.kind) {
-        case 'mcq': lines.push({ label, answer: `${optionLabel(it.answer)}) ${it.options[it.answer] ?? ''}` }); break;
+        case 'mcq': lines.push({ label, answer: it.options[it.answer]?.trim() ? `${optionLabel(it.answer)}) ${it.options[it.answer]}` : '—' }); break;
         case 'truefalse': lines.push({ label, answer: it.answer ? 'True' : `False${it.correction ? ` — ${it.correction}` : ''}` }); break;
         case 'blank': lines.push({ label, answer: it.answers.join(' / ') || '—' }); break;
         case 'match': {
@@ -482,8 +482,126 @@ export function itemPreview(it: ExamItem): string {
   }
 }
 
+/** عنصر لم يُكتب فيه شيء بعد (من القالب) */
+export const isEmptyItem = (it: ExamItem) => !itemPreview(it).replace(/[\s↔،/()]/g, '');
+
+/** نسخة الطباعة: تُسقط العناصر الفارغة كي لا تُطبع أرقام بلا أسئلة */
+export function stripEmpty(doc: ExamDoc): ExamDoc {
+  return { ...doc, questions: doc.questions.map((q) => ({ ...q, parts: q.parts.map((p) => ({ ...p, items: p.items.filter((i) => !isEmptyItem(i)) })) })) };
+}
+
 /** عدد الأسطر/الكلمات في الورقة (لتقدير الحجم) */
 export function examStats(doc: ExamDoc) {
   const items = doc.questions.flatMap((q) => q.parts.flatMap((p) => p.items));
   return { questions: doc.questions.length, parts: doc.questions.reduce((s, q) => s + q.parts.length, 0), items: items.length };
+}
+
+// ------------------------------------------------------------------ مخرجات المساعد الذكي
+/** شكل العنصر كما يُعيده النموذج (حقول مسطّحة اختيارية) */
+export interface AiRawItem {
+  kind?: string; stem?: string; text?: string; options?: string[]; answer?: string | number | boolean;
+  answers?: string[]; pairs?: { a?: string; b?: string }[]; direction?: string; sentence?: string;
+  correction?: string; guide?: string; words?: number; lines?: number; title?: string;
+}
+
+const s = (x: unknown) => (typeof x === 'string' ? x.replace(/\s+\n/g, '\n').trim() : x == null ? '' : String(x).trim());
+
+/** يحوّل ما أعاده النموذج إلى عناصر صحيحة، ويُسقط الناقص أو المعطوب (لا نثق بالمخرجات) */
+export function normalizeAiItems(raw: unknown): ExamItem[] {
+  const list = Array.isArray(raw) ? raw : Array.isArray((raw as { items?: unknown })?.items) ? (raw as { items: unknown[] }).items : [];
+  const out: ExamItem[] = [];
+  for (const r of list.slice(0, 40) as AiRawItem[]) {
+    if (!r || typeof r !== 'object') continue;
+    const kind = s(r.kind).toLowerCase() as ItemKind;
+    const it = newItem(kind);
+    switch (it.kind) {
+      case 'mcq': {
+        const options = (Array.isArray(r.options) ? r.options : []).map(s).filter(Boolean).slice(0, 5);
+        const stem = s(r.stem || r.text);
+        if (!stem || options.length < 2) continue;
+        let answer = typeof r.answer === 'number' ? r.answer : -1;
+        if (typeof r.answer === 'string') {
+          const a = s(r.answer);
+          const byLetter = /^[a-e]$/i.test(a) ? a.toLowerCase().charCodeAt(0) - 97 : -1;
+          const byText = options.findIndex((o) => o.toLowerCase() === a.toLowerCase());
+          answer = byText >= 0 ? byText : byLetter;
+        }
+        if (answer < 0 || answer >= options.length) continue;
+        out.push({ ...it, stem, options, answer });
+        break;
+      }
+      case 'truefalse': {
+        const text = s(r.text || r.stem);
+        if (!text) continue;
+        const a = typeof r.answer === 'boolean' ? r.answer : /^(t|true|صح)/i.test(s(r.answer));
+        out.push({ ...it, text, answer: a, ...(a || !s(r.correction) ? {} : { correction: s(r.correction) }) });
+        break;
+      }
+      case 'blank': {
+        let text = s(r.text || r.stem).replace(/_{2,}|…+|\.{4,}/g, '___');
+        if (!text) continue;
+        if (!text.includes('___')) text = `${text} ___`;
+        const answers = (Array.isArray(r.answers) ? r.answers : r.answer != null ? [r.answer] : []).map(s).filter(Boolean);
+        out.push({ ...it, text, answers });
+        break;
+      }
+      case 'match': {
+        const pairs = (Array.isArray(r.pairs) ? r.pairs : []).map((p) => ({ a: s(p?.a), b: s(p?.b) })).filter((p) => p.a && p.b).slice(0, 10);
+        if (pairs.length < 2) continue;
+        out.push({ ...it, pairs });
+        break;
+      }
+      case 'short': {
+        const text = s(r.text || r.stem);
+        if (!text) continue;
+        out.push({ ...it, text, lines: Math.max(1, Math.min(6, Number(r.lines) || 1)), ...(s(r.answer) ? { answer: s(r.answer) } : {}) });
+        break;
+      }
+      case 'rewrite': {
+        const text = s(r.text || r.stem);
+        if (!text) continue;
+        out.push({ ...it, text, direction: s(r.direction), ...(s(r.answer) ? { answer: s(r.answer) } : {}) });
+        break;
+      }
+      case 'order': {
+        const sentence = s(r.sentence || r.answer || r.text);
+        if (sentence.split(/\s+/).length < 3) continue;
+        out.push({ ...it, sentence });
+        break;
+      }
+      case 'correct':
+      case 'missing': {
+        const text = s(r.text || r.stem);
+        const answer = s(r.answer);
+        if (!text || !answer) continue;
+        out.push({ ...it, text, answer } as ExamItem);
+        break;
+      }
+      case 'dialogue':
+      case 'punctuate': {
+        const text = s(r.text);
+        if (!text) continue;
+        out.push({ ...it, text, ...(s(r.answer) ? { answer: s(r.answer) } : {}) } as ExamItem);
+        break;
+      }
+      case 'writing': {
+        const text = s(r.text || r.stem);
+        if (!text) continue;
+        const words = Number(r.words) || undefined;
+        out.push({ ...it, text, lines: Math.max(4, Math.min(20, Number(r.lines) || 8)), ...(s(r.guide) ? { guide: s(r.guide) } : {}), ...(words ? { words } : {}) });
+        break;
+      }
+      case 'passage': {
+        const text = s(r.text);
+        if (text.length < 40) continue;
+        out.push({ ...it, text, ...(s(r.title) ? { title: s(r.title) } : {}) });
+        break;
+      }
+      default: {
+        const text = s(r.text);
+        if (text) out.push({ id: it.id, kind: 'free', text });
+      }
+    }
+  }
+  return out;
 }

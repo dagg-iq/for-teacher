@@ -11,6 +11,8 @@ import { getSettings } from '@/data/db';
 import { sectionClass, sectionLabel } from '@/data/queries';
 import { marginMm, paperSize, type PrintLayout, type PrintStyle } from './style';
 
+import { EXAM_CSS } from './exam-css';
+
 export const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** خيار خاص بنوع مطبوع (مثل عدد الأعمدة الفارغة في قائمة الأسماء) */
@@ -49,6 +51,10 @@ export interface PrintDoc {
   extras?: ExtraDef[];
   /** عناوين التواقيع (الافتراضي: مدرّس المادة، مدير المدرسة) */
   signers?: { role: string; name: string }[];
+  /** ترويسة خاصة بدل الترويسة العامة (ورقة الامتحان) */
+  head?: string;
+  /** بلا تواقيع في آخر المطبوع */
+  noSign?: boolean;
 }
 
 export interface Overrides {
@@ -259,10 +265,10 @@ export async function renderDoc(doc: PrintDoc, style: PrintStyle, layout: PrintL
     .map((id) => doc.blocks.find((b) => b.id === id))
     .filter((b): b is PrintBlock => !!b && !layout.off.includes(b.id) && !b.empty && !!b.html.trim());
   const flow = [
-    headBlock(doc, style, ov),
+    doc.head ?? headBlock(doc, style, ov),
     ...blocks.map((b, i) => `${i && layout.breaks.includes(b.id) ? '<div class="pb"></div>' : ''}${b.html}`),
     ov.note?.trim() ? `<div class="atom note">${esc(ov.note.trim()).replace(/\n/g, '<br>')}</div>` : '',
-    style.signatures ? signBlock(doc, style) : '',
+    style.signatures && !doc.noSign ? signBlock(doc, style) : '',
   ].join('\n');
 
   const footParts = [
@@ -324,6 +330,7 @@ ul.list{margin:0;padding-inline-start:5mm;line-height:1.8}
 .sign span{display:block;margin-top:11mm;border-top:1px dotted #555;padding-top:1mm;min-height:5mm}
 .muted{color:#777}
 ${themeCss(style)}
+${doc.kind === 'exam' ? EXAM_CSS : ''}
 @media print{body{background:#fff}#pages{zoom:1;padding:0;gap:0;display:block}.page{box-shadow:none;page-break-after:always;break-after:page}.page:last-child{page-break-after:auto;break-after:auto}}
 </style></head><body>
 <div id="pages"></div>
