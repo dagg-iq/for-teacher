@@ -21,7 +21,7 @@ export async function examAssist(body: AiRequest): Promise<{ result: unknown; le
   const token = data.session?.access_token;
   if (!token) throw new AiError('signin');
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 90_000);
+  const timer = setTimeout(() => ctrl.abort(), 85_000);
   let res: Response;
   try {
     res = await fetch(`${URL}/functions/v1/exam-assist`, {

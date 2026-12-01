@@ -168,3 +168,60 @@ describe('stripEmpty', () => {
     expect(examMarks(s)).toBe(examMarks(doc));
   });
 });
+
+describe('parsePasted (messy WhatsApp pastes)', () => {
+  it('handles (a) options, Answer: lines, RTL marks, Arabic option letters', () => {
+    const items = parsePasted('‏1- He ___ a teacher.\n(a) is (b) are (c) am\nAnswer: a\n‏2- She likes tea. (F)\n3- They ... football every day.\nAnswer: play');
+    expect(items.map((i) => i.kind)).toEqual(['mcq', 'truefalse', 'blank']);
+    expect(items[0]).toMatchObject({ options: ['is', 'are', 'am'], answer: 0 });
+    expect(items[1]).toMatchObject({ text: 'She likes tea.', answer: false });
+    expect(items[2]).toMatchObject({ text: 'They _____ football every day.', answers: ['play'] });
+    const ar = parsePasted('١- I ___ ten years old.\nأ) am ب) is ج) are *');
+    expect(ar[0]).toMatchObject({ kind: 'mcq', options: ['am', 'is', 'are'], answer: 2 });
+  });
+  it('does not invent an answer when none is marked', () => {
+    expect(parsePasted('1- He ___ a teacher.\na) is\nb) are')[0]).toMatchObject({ answer: -1 });
+  });
+  it('strips WhatsApp prefixes and Q1 numbering, keeps dialogues whole', () => {
+    const items = parsePasted('[10:32, 1/12/2026] Ali: Q1) Where does Sara live?\n[10:33, 1/12/2026] Ali: Q2) What is your name?');
+    expect(items.map((i) => (i as { text: string }).text)).toEqual(['Where does Sara live?', 'What is your name?']);
+    const d = parsePasted('Ali: Hello, how are you?\nSami: ___\nAli: Where are you going?');
+    expect(d).toHaveLength(1);
+    expect(d[0].kind).toBe('dialogue');
+  });
+});
+
+describe('distributeMarks & validation', () => {
+  it('prefers round marks', () => {
+    const doc = buildExam({ template: 'monthly', grade: 'int2', kind: 'monthly1', total: 100 });
+    const marks = doc.questions.flatMap((q) => q.parts.map((p) => p.marks));
+    expect(marks.every((m) => m % 5 === 0)).toBe(true);
+    expect(examMarks(doc)).toBe(100);
+  });
+  it('blank template part carries the whole total', () => {
+    expect(examMarks(buildExam({ template: 'blank', grade: 'int1', kind: 'custom', total: 40 }))).toBe(40);
+  });
+  it('a fresh template has no errors, only one empty-items note', () => {
+    const issues = validateExam(buildExam({ template: 'midyear', grade: 'int3', kind: 'midyear', total: 60 }));
+    expect(issues.filter((i) => i.level === 'error')).toEqual([]);
+    expect(issues.filter((i) => /فارغ من القالب/.test(i.text))).toHaveLength(1);
+  });
+  it('variant models never equal the original order and keep the key right', () => {
+    const doc = buildExam({ template: 'blank', grade: 'int1', kind: 'quiz', total: 10 });
+    const p = doc.questions[0].parts[0];
+    p.items = [{ ...newItem('mcq'), stem: 'x ___', options: ['one', 'two'], answer: 1 } as McqItem];
+    for (let v = 1; v <= 3; v++) {
+      const m = examVariant(doc, v).questions[0].parts[0].items[0] as McqItem;
+      expect(m.options).toEqual(['two', 'one']);
+      expect(m.options[m.answer]).toBe('two');
+    }
+    p.items = [{ ...newItem('mcq'), stem: 'y ___', options: ['a', 'b', 'All of the above'], answer: 2 } as McqItem];
+    expect((examVariant(doc, 2).questions[0].parts[0].items[0] as McqItem).options).toEqual(['a', 'b', 'All of the above']);
+  });
+  it('empty options are dropped and the key follows the printed letters', () => {
+    const doc = buildExam({ template: 'blank', grade: 'int1', kind: 'quiz', total: 10 });
+    doc.questions[0].parts[0].items = [{ ...newItem('mcq'), stem: 'z ___', options: ['a', '', 'c'], answer: 2 } as McqItem];
+    const k = answerKey(stripEmpty(doc), 0);
+    expect(k[0].lines[0].answer).toBe('b) c');
+  });
+});

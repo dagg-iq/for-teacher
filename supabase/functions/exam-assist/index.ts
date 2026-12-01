@@ -65,10 +65,13 @@ function itemsPrompt(b: Record<string, unknown>): string {
 async function callGemini(key: string, prompt: string, temperature: number): Promise<unknown> {
   const models = [...new Set([Deno.env.get('GEMINI_MODEL'), 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean) as string[])];
   let last = 0;
+  const deadline = Date.now() + 70_000; // مجموع المحاولات أقل من مهلة التطبيق (٨٥ ثانية)
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const left = deadline - Date.now();
+      if (left < 8_000) throw new HttpError(504, 'upstream');
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 55_000);
+      const timer = setTimeout(() => ctrl.abort(), Math.min(45_000, left));
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST', signal: ctrl.signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -87,11 +90,11 @@ async function callGemini(key: string, prompt: string, temperature: number): Pro
         try { return JSON.parse(out); } catch { console.error('gemini bad json', model, out.slice(0, 200)); last = 502; continue; }
       }
       console.error('gemini', model, res.status, (await res.text().catch(() => '')).slice(0, 300));
-      if (res.status === 404 || res.status === 400) break; // نموذج غير متاح ← النموذج التالي
+      if (res.status === 404 || res.status === 400 || res.status === 429) break; // نموذج غير متاح/مزدحم ← النموذج التالي
       if (res.status === 401 || res.status === 403) throw new HttpError(503, 'not-configured');
-      if (res.status === 429) throw new HttpError(429, 'rate');
     }
   }
+  if (last === 429) throw new HttpError(429, 'rate');
   throw new HttpError(last === 404 || last === 400 ? 503 : 502, last === 404 || last === 400 ? 'not-configured' : 'upstream');
 }
 
@@ -109,6 +112,8 @@ Deno.serve(handler(async (req) => {
   const u = used.get(user.id);
   const n = u?.day === day ? u.n : 0;
   if (n >= DAILY) throw new HttpError(429, 'daily');
+  // يُحتسب الطلب قبل التنفيذ (الطلبات المتوازية والفاشلة أيضاً) — حماية من الاستنزاف
+  used.set(user.id, { day, n: n + 1 });
 
   const b = await req.json().catch(() => null) as Record<string, unknown> | null;
   if (!b || typeof b !== 'object') throw new HttpError(400, 'طلب غير صالح');
@@ -126,6 +131,5 @@ ${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}`;
   } else {
     result = await callGemini(key, itemsPrompt(b), 0.7);
   }
-  used.set(user.id, { day, n: n + 1 });
   return json({ result, left: DAILY - n - 1 });
 }));

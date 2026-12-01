@@ -3,20 +3,20 @@
  * حفظ تلقائي، تراجع/إعادة، مجموع حي، تحقق قبل الطباعة، لصق ذكي، بنك الأسئلة، والمساعد الذكي.
  */
 import {
-  arDigits, cloneFresh, distributeMarks, EXAM_GRADE_LABEL, examMarks, ITEM_LABEL, itemPreview, newItem, newPart, newQuestion,
+  arDigits, cloneFresh, distributeMarks, EXAM_GRADE_LABEL, examMarks, type ExamGrade, ITEM_LABEL, itemPreview, newItem, newPart, newQuestion,
   parsePasted, partLabel, questionLabel, questionMarks, validateExam, type ExamDoc, type ExamItem, type ExamPart, type ItemKind,
 } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ExamAssist } from '@/components/exam-assist';
-import { ItemEditor, LTR } from '@/components/exam-items';
+import { ItemEditor, ListInput, LTR, MarksInput } from '@/components/exam-items';
 import { Icon, type IconName } from '@/components/icon';
 import { Group, Pill, Stepper, ToggleRow } from '@/components/kit';
 import { PressScale } from '@/components/motion';
 import { Sheet, SheetItem } from '@/components/sheet';
-import { Button, Card, Divider, Empty, Field, Header, IconButton, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Chip, Divider, Empty, Field, Header, IconButton, Row, Screen, T } from '@/components/ui';
 import { get, insert, remove, update, useQuery } from '@/data/db';
 import { createGradebookFromExam, exportExamWord } from '@/lib/exam-output';
 import { Alert } from '@/lib/dialog';
@@ -39,24 +39,31 @@ export default function ExamEditor() {
   latest.current = doc;
   // آخر نسخة حفظها المحرّر: أي نسخة غيرها في القاعدة جاءت من خارجه (البنك، المساعد، جهاز آخر) فنأخذها
   const savedJson = useRef<string>(row?.doc ? JSON.stringify(row.doc) : '');
-  useEffect(() => {
-    if (!row?.doc?.questions) return;
-    const j = JSON.stringify(row.doc);
-    if (!doc) { savedJson.current = j; setDocState(row.doc); return; }
-    if (j !== savedJson.current && j !== JSON.stringify(latest.current)) { savedJson.current = j; latest.current = row.doc; setDocState(row.doc); }
-  }, [row?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // ── تراجع/إعادة + حفظ تلقائي
   const past = useRef<ExamDoc[]>([]);
   const future = useRef<ExamDoc[]>([]);
   const lastPush = useRef(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [, force] = useState(0);
+  useEffect(() => {
+    if (!row?.doc?.questions) return;
+    const j = JSON.stringify(row.doc);
+    if (!doc) { savedJson.current = j; setDocState(row.doc); return; }
+    if (j === savedJson.current || j === JSON.stringify(latest.current)) return;
+    // تعديل محلي لم يُحفظ بعد: لا نستبدله (يُحفظ بعد لحظة فيكون الأحدث)
+    if (saveTimer.current) return;
+    // تغيير من خارج المحرّر (البنك، جهاز آخر): نأخذه، ويبقى قابلاً للتراجع بخطوة واحدة
+    if (latest.current) { past.current.push(latest.current); future.current = []; lastPush.current = 0; }
+    savedJson.current = j; latest.current = row.doc; setDocState(row.doc);
+  }, [row?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const save = useCallback(() => {
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     const d = latest.current;
     if (!d || !id) return;
-    savedJson.current = JSON.stringify(d);
+    const j = JSON.stringify(d);
+    if (j === savedJson.current) return; // لا تغيير: لا نكتب (كي لا نطغى على تعديلات جهاز آخر)
+    savedJson.current = j;
     update('exams', id, { doc: d, total: d.total, grade: d.header.grade, title: d.header.title ? `${d.header.title} — ${EXAM_GRADE_LABEL[d.header.grade]}` : get('exams', id)?.title ?? '' } as never);
   }, [id]);
   useEffect(() => () => save(), [save]);
@@ -82,6 +89,7 @@ export default function ExamEditor() {
     if (!prev || !latest.current) return;
     future.current.push(latest.current);
     lastPush.current = 0;
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     latest.current = prev;
     setDocState(prev);
     save();
@@ -102,6 +110,23 @@ export default function ExamEditor() {
   const [pasting, setPasting] = useState<Loc | null>(null);
   const [assist, setAssist] = useState<Loc | null>(null);
   const [info, setInfo] = useState(false);
+
+  // الحاسوب: Ctrl+Z / Ctrl+Y خارج حقول الكتابة (داخلها يبقى تراجع النص المعتاد)
+  const keys = useRef({ undo: () => {}, redo: () => {} });
+  keys.current = { undo, redo };
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); keys.current.undo(); }
+      else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); keys.current.redo(); }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
 
   if (!row || !doc) return <Screen><Header title="الورقة" /><Empty icon="quiz" title="الورقة غير موجودة" /></Screen>;
 
@@ -134,14 +159,14 @@ export default function ExamEditor() {
                 <T weight="bold" size={15} color="#FFFFFF">{questionLabel(qi)}</T>
               </View>
               <T dim size={13} style={{ flex: 1 }}>{`${arDigits(questionMarks(q))} درجة${q.optional ? ' · اختياري' : ''}`}</T>
-              <IconButton name="up" label="تحريك للأعلى" size={32} onPress={qi ? () => edit((d) => { [d.questions[qi - 1], d.questions[qi]] = [d.questions[qi], d.questions[qi - 1]]; }) : undefined} />
-              <IconButton name="down" label="تحريك للأسفل" size={32} onPress={qi < doc.questions.length - 1 ? () => edit((d) => { [d.questions[qi + 1], d.questions[qi]] = [d.questions[qi], d.questions[qi + 1]]; }) : undefined} />
-              <IconButton name="copy" label="تكرار السؤال" size={32} onPress={() => edit((d) => { d.questions.splice(qi + 1, 0, cloneFresh(d.questions[qi])); })} />
-              <IconButton name="trash" label="حذف السؤال" size={32} onPress={() => Alert.alert(`حذف ${questionLabel(qi)}؟`, 'يُحذف السؤال بكل فروعه.', [
+              <IconButton name="up" label="تحريك للأعلى" size={36} onPress={qi ? () => edit((d) => { [d.questions[qi - 1], d.questions[qi]] = [d.questions[qi], d.questions[qi - 1]]; }) : undefined} />
+              <IconButton name="down" label="تحريك للأسفل" size={36} onPress={qi < doc.questions.length - 1 ? () => edit((d) => { [d.questions[qi + 1], d.questions[qi]] = [d.questions[qi], d.questions[qi + 1]]; }) : undefined} />
+              <IconButton name="copy" label="تكرار السؤال" size={36} onPress={() => edit((d) => { d.questions.splice(qi + 1, 0, cloneFresh(d.questions[qi])); })} />
+              <IconButton name="trash" label="حذف السؤال" size={36} onPress={() => Alert.alert(`حذف ${questionLabel(qi)}؟`, 'يُحذف السؤال بكل فروعه.', [
                 { text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => edit((d) => { d.questions.splice(qi, 1); }) },
               ])} />
             </Row>
-            <Field value={q.title ?? ''} onChangeText={(t) => edit((d) => { d.questions[qi].title = t; })} placeholder="عنوان السؤال (اختياري) — مثل: Vocabulary" style={{ ...LTR, minHeight: 44, fontSize: 15 }} />
+            <Field value={q.title ?? ''} onChangeText={(t) => edit((d) => { d.questions[qi].title = t; })} placeholder="Question title (optional): Vocabulary" style={{ ...LTR, minHeight: 44, fontSize: 15 }} />
             {q.parts.map((p, pi) => (
               <PartCard key={p.id} part={p} label={partLabel(pi)} count={q.parts.length}
                 onEdit={(fn) => edit((d) => fn(d.questions[qi].parts[pi]))}
@@ -152,6 +177,7 @@ export default function ExamEditor() {
                 onAssist={() => setAssist({ q: qi, p: pi })}
                 onBank={() => { save(); router.push(`/exams/bank?exam=${id}&q=${qi}&p=${pi}`); }}
                 onSaveToBank={(it) => {
+                  if (!itemPreview(it).replace(/[\s↔،/()]/g, '')) { toast('اكتب السؤال أولاً ثم احفظه في البنك', { tone: 'bad', icon: 'info' }); return; }
                   insert('bank_items', { kind: it.kind, body: it, grade: doc.header.grade, skill: p.title.slice(0, 60) || null, tags: [] } as never);
                   toast('حُفظ في بنك الأسئلة', { icon: 'check' });
                 }} />
@@ -166,11 +192,11 @@ export default function ExamEditor() {
 
         {issues.length ? (
           <Card style={{ gap: 6 }}>
-            <T weight="bold" size={15}>{errors.length ? 'يجب إصلاحه قبل الطباعة' : 'ملاحظات'}</T>
-            {issues.slice(0, 12).map((x, i) => (
+            <T weight="bold" size={15}>{errors.length ? `يجب إصلاحه قبل الطباعة (${arDigits(errors.length)})` : 'ملاحظات'}</T>
+            {[...errors, ...issues.filter((x) => x.level !== 'error')].slice(0, 20).map((x, i) => (
               <Row key={i} gap={8}>
                 <Icon name={x.level === 'error' ? 'info' : 'flag'} size={14} color={x.level === 'error' ? '#C8312B' : '#9A6400'} />
-                <T size={13} style={{ flex: 1 }}>{`${x.where ? `${x.where}: ` : ''}${x.text}`}</T>
+                <T size={13} style={{ flex: 1 }}>{x.where ? `${x.text} — ` : x.text}{x.where ? <T size={13} weight="bold" style={LTR}>{x.where}</T> : null}</T>
               </Row>
             ))}
           </Card>
@@ -179,7 +205,11 @@ export default function ExamEditor() {
       </Screen>
 
       <BottomBar sum={sum} total={doc.total} ok={ok} errors={errors.length}
-        onFix={() => edit((d) => { Object.assign(d, distributeMarks(d)); })} onPrint={openPrint} />
+        onFix={() => Alert.alert('المجموع لا يساوي الدرجة الكلية', `مجموع الفروع ${arDigits(sum)} والدرجة الكلية ${arDigits(doc.total)}. ماذا تريد؟`, [
+          { text: `اجعل الدرجة الكلية ${arDigits(sum)}`, onPress: () => edit((d) => { d.total = sum; }) },
+          { text: `وزّع الفروع على ${arDigits(doc.total)} بنسبها`, onPress: () => edit((d) => { Object.assign(d, distributeMarks(d)); }) },
+          { text: 'إلغاء', style: 'cancel' },
+        ])} onPrint={openPrint} />
 
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <SheetItem icon="print" label="معاينة وطباعة (مع مفتاح الإجابة والنماذج)" onPress={() => { setMenu(false); openPrint(); }} />
@@ -189,6 +219,7 @@ export default function ExamEditor() {
           setMenu(false); save();
           const r = insert('exams', { title: `${row.title} (نسخة)`, grade: row.grade, kind: row.kind, total: doc.total, doc: cloneFresh(doc), status: 'draft', section_ids: row.section_ids ?? [] } as never);
           router.replace(`/exams/${r.id}`);
+          toast('صُنعت نسخة من الورقة', { icon: 'copy' });
         }} />
         <SheetItem icon="check" label={row.status === 'ready' ? 'إرجاعها مسودة' : 'وسمها «جاهزة»'} onPress={() => { setMenu(false); save(); update('exams', id, { status: row.status === 'ready' ? 'draft' : 'ready' } as never); }} />
         <SheetItem icon="trash" label="حذف الورقة" danger onPress={() => { setMenu(false); Alert.alert('حذف الورقة؟', 'لا يمكن التراجع.', [
@@ -230,6 +261,9 @@ function InfoCard({ doc, open, onToggle, edit }: { doc: ExamDoc; open: boolean; 
       {open ? (
         <View style={{ gap: 10 }}>
           <Field label="عنوان الامتحان" value={doc.header.title} onChangeText={(t) => edit((d) => { d.header.title = t; })} />
+          <Row gap={6} style={{ flexWrap: 'wrap' }}>
+            {(['int1', 'int2', 'int3'] as ExamGrade[]).map((g) => <Chip key={g} small label={EXAM_GRADE_LABEL[g]} active={doc.header.grade === g} onPress={() => edit((d) => { d.header.grade = g; })} />)}
+          </Row>
           <Row gap={8}>
             <View style={{ flex: 1 }}><Field label="المادة" value={doc.header.subject} onChangeText={(t) => edit((d) => { d.header.subject = t; })} style={LTR} /></View>
             <View style={{ flex: 1 }}><Field label="الشعبة/الصف" value={doc.header.section ?? ''} onChangeText={(t) => edit((d) => { d.header.section = t; })} /></View>
@@ -238,13 +272,13 @@ function InfoCard({ doc, open, onToggle, edit }: { doc: ExamDoc; open: boolean; 
             <View style={{ flex: 1 }}><Field label="الزمن" value={doc.header.duration ?? ''} onChangeText={(t) => edit((d) => { d.header.duration = t; })} placeholder="One Hour" style={LTR} /></View>
             <View style={{ flex: 1 }}><Field label="التاريخ" value={doc.header.date ?? ''} onChangeText={(t) => edit((d) => { d.header.date = t; })} placeholder="  /  /2026" style={LTR} /></View>
           </Row>
-          <Field label="التعليمات" value={doc.instructions} onChangeText={(t) => edit((d) => { d.instructions = t; })} placeholder="Note: Answer all questions." style={LTR} />
+          <Field label="التعليمات" value={doc.instructions} onChangeText={(t) => edit((d) => { d.instructions = t; })} placeholder="Note: Answer all questions." multiline style={{ ...LTR, minHeight: 64 }} />
           <Field label="الخاتمة" value={doc.footer} onChangeText={(t) => edit((d) => { d.footer = t; })} placeholder="Good Luck" style={LTR} />
           <ToggleRow title="سطر الطالب" subtitle="الاسم … الصف … الرقم" value={doc.header.studentLine} onChange={(v) => edit((d) => { d.header.studentLine = v; })} />
           <Divider />
           <Row style={{ justifyContent: 'space-between' }}>
             <T weight="bold" size={14}>الدرجة الكلية</T>
-            <Stepper value={doc.total} onChange={(v) => edit((d) => { d.total = v; })} min={5} max={200} />
+            <MarksInput value={doc.total} onChange={(v) => edit((d) => { d.total = v; })} max={300} />
           </Row>
           <Button title="وزّع الدرجات على الفروع بنسبها" icon="refresh" small variant="secondary" onPress={() => edit((d) => { Object.assign(d, distributeMarks(d)); })} />
         </View>
@@ -277,14 +311,16 @@ function PartCard({ part, label, count, onEdit, onMove, onDelete, onAdd, onPaste
   return (
     <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 16, padding: 12, gap: 10, backgroundColor: c.bg }}>
       <Row gap={6}>
-        <T weight="bold" size={16} color={c.accent}>{`${label})`}</T>
+        <T weight="bold" size={16} color={c.accent} style={LTR}>{`${label})`}</T>
         <View style={{ flex: 1 }} />
-        <Stepper value={part.marks} onChange={(v) => onEdit((p) => { p.marks = v; })} min={0} max={200} suffix=" درجة" />
+        <MarksInput value={part.marks} onChange={(v) => onEdit((p) => { p.marks = v; })} />
       </Row>
       <Field value={part.title} onChangeText={(t) => onEdit((p) => { p.title = t; })} placeholder="Instruction: Choose the correct word." style={{ ...LTR, minHeight: 44, fontSize: 15 }} />
       {hasBlank || part.box ? (
-        <Field value={(part.box ?? []).join(', ')} onChangeText={(t) => onEdit((p) => { p.box = t.trim() ? t.split(',').map((x) => x.trim()).filter(Boolean) : []; })}
-          placeholder="Word box (optional): goes, went, gone" style={{ ...LTR, minHeight: 44, fontSize: 15 }} hint="صندوق الكلمات — مفصولة بفاصلة" />
+        <View style={{ gap: 4 }}>
+          <ListInput value={part.box ?? []} onChange={(box) => onEdit((p) => { p.box = box; })} placeholder="Word box (optional): goes, went, gone" />
+          <T dim size={12}>صندوق الكلمات — افصل بينها بفاصلة</T>
+        </View>
       ) : null}
       <Row gap={8} style={{ flexWrap: 'wrap' }}>
         {answerable > 1 ? (
@@ -304,11 +340,12 @@ function PartCard({ part, label, count, onEdit, onMove, onDelete, onAdd, onPaste
               {num ? <T weight="bold" size={13} color={c.ink2}>{`${arDigits(num)}.`}</T> : null}
               <Pill small label={ITEM_LABEL[it.kind]} tone="neutral" />
               <View style={{ flex: 1 }} />
-              <IconButton name="up" label="للأعلى" size={30} onPress={ii ? () => onEdit((p) => { [p.items[ii - 1], p.items[ii]] = [p.items[ii], p.items[ii - 1]]; }) : undefined} />
-              <IconButton name="down" label="للأسفل" size={30} onPress={ii < part.items.length - 1 ? () => onEdit((p) => { [p.items[ii + 1], p.items[ii]] = [p.items[ii], p.items[ii + 1]]; }) : undefined} />
-              <IconButton name="copy" label="تكرار" size={30} onPress={() => onEdit((p) => { p.items.splice(ii + 1, 0, cloneFresh(p.items[ii])); })} />
-              <IconButton name="star" label="حفظ في البنك" size={30} onPress={() => onSaveToBank(it)} />
-              <IconButton name="trash" label="حذف" size={30} onPress={() => onEdit((p) => { p.items.splice(ii, 1); })} />
+              <IconButton name="up" label="للأعلى" size={36} onPress={ii ? () => onEdit((p) => { [p.items[ii - 1], p.items[ii]] = [p.items[ii], p.items[ii - 1]]; }) : undefined} />
+              <IconButton name="down" label="للأسفل" size={36} onPress={ii < part.items.length - 1 ? () => onEdit((p) => { [p.items[ii + 1], p.items[ii]] = [p.items[ii], p.items[ii + 1]]; }) : undefined} />
+              <IconButton name="copy" label="تكرار" size={36} onPress={() => onEdit((p) => { p.items.splice(ii + 1, 0, cloneFresh(p.items[ii])); })} />
+              <IconButton name="star" label="حفظ في البنك" size={36} onPress={() => onSaveToBank(it)} />
+              <View style={{ width: 8 }} />
+              <IconButton name="trash" label="حذف" size={36} onPress={() => { onEdit((p) => { p.items.splice(ii, 1); }); toast('حُذف العنصر — يمكنك التراجع ↶', { icon: 'trash' }); }} />
             </Row>
             <ItemEditor item={it} onChange={(next) => onEdit((p) => { p.items[ii] = next; })} />
           </View>
@@ -322,9 +359,9 @@ function PartCard({ part, label, count, onEdit, onMove, onDelete, onAdd, onPaste
         <Button title="من البنك" icon="table" small variant="secondary" onPress={onBank} />
         <Button title="مساعد ذكي" icon="sparkle" small variant="secondary" onPress={onAssist} />
         <View style={{ flex: 1 }} />
-        <IconButton name="up" label="تحريك الفرع للأعلى" size={32} onPress={() => onMove(-1)} />
-        <IconButton name="down" label="تحريك الفرع للأسفل" size={32} onPress={() => onMove(1)} />
-        {count > 1 || part.items.length === 0 ? <IconButton name="trash" label="حذف الفرع" size={32} onPress={() => Alert.alert(`حذف الفرع ${label}؟`, '', [
+        <IconButton name="up" label="تحريك الفرع للأعلى" size={36} onPress={() => onMove(-1)} />
+        <IconButton name="down" label="تحريك الفرع للأسفل" size={36} onPress={() => onMove(1)} />
+        {count > 1 || part.items.length === 0 ? <IconButton name="trash" label="حذف الفرع" size={36} onPress={() => Alert.alert(`حذف الفرع ${label}؟`, '', [
           { text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: onDelete },
         ])} /> : null}
       </Row>
@@ -358,12 +395,23 @@ function PasteSheet({ onClose, onAdd }: { onClose: () => void; onAdd: (items: Ex
   return (
     <Sheet visible onClose={onClose}>
       <T display size={22}>لصق أسئلة جاهزة</T>
-      <T dim size={13}>الصق الأسئلة كما هي (من واتساب أو ملف). يُعرف الاختيار من «a) b) c)»، والفراغ من «___» أو «……»، وصح/خطأ من «(T/F)»، و«أعد الكتابة» من الأمر بين القوسين مثل (Passive). ضع «*» بعد الخيار الصحيح.</T>
+      <T dim size={13}>الصق الأسئلة كما هي من واتساب أو ملف، وأتعرّف على نوعها تلقائياً:</T>
+      <View style={{ gap: 2 }}>
+        {[['اختيار من متعدد', 'a) b) c)  أو  أ) ب) ج)'], ['الإجابة الصحيحة', '*  بعد الخيار، أو سطر  Answer: b'], ['أكمل الفراغ', '___  أو  ……'], ['صح/خطأ', '(T/F)  أو  (T) / (F)'], ['أعد الكتابة', '(Passive)  في آخر الجملة']].map(([a, b]) => (
+          <Row key={a} gap={6}><T dim size={12}>{`• ${a}:`}</T><T size={12} weight="bold" style={LTR}>{b}</T></Row>
+        ))}
+      </View>
       <Field value={text} onChangeText={setText} multiline placeholder={'1- He ___ a teacher.\na) is *\nb) are\nc) am\n2- She …… (go) to school every day.'} style={{ ...LTR, minHeight: 180 }} />
       {items.length ? (
         <View style={{ gap: 4 }}>
           <T weight="bold" size={14}>{`سيُضاف ${arDigits(items.length)} عنصر: ${Object.entries(counts).map(([k, v]) => `${k} ${arDigits(v)}`).join('، ')}`}</T>
-          {items.slice(0, 4).map((i) => <T key={i.id} dim size={12} lines={1} style={LTR}>{itemPreview(i)}</T>)}
+          {items.slice(0, 30).map((i, k) => (
+            <Row key={i.id} gap={6} style={{ alignItems: 'flex-start' }}>
+              <T size={11} weight="bold" color="#0B6E5E">{`${arDigits(k + 1)}. ${ITEM_LABEL[i.kind]}`}</T>
+              <T dim size={12} lines={2} style={{ ...LTR, flex: 1 }}>{itemPreview(i)}{i.kind === 'mcq' && i.answer < 0 ? '   ⚠ no answer' : ''}</T>
+            </Row>
+          ))}
+          {items.some((i) => i.kind === 'mcq' && i.answer < 0) ? <T size={12} color="#9A6400">بعض أسئلة الاختيار بلا إجابة محددة — حدّدها بعد الإضافة بالضغط على الحرف.</T> : null}
         </View>
       ) : null}
       <Button title="إضافة" icon="check" disabled={!items.length} onPress={() => onAdd(items)} style={{ marginTop: 8 }} />
