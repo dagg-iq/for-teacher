@@ -2,6 +2,7 @@
  * محرّرات عناصر الأسئلة (كل نوع بحقوله). الحقول الإنكليزية من اليسار إلى اليمين.
  */
 import { arDigits, optionLabel, orderWords, type ExamItem } from '@nahj/shared';
+import { useEffect, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { Stepper } from '@/components/kit';
 import { PressScale } from '@/components/motion';
@@ -18,6 +19,42 @@ function EnInput({ value, onChange, placeholder, multiline, minHeight }: { value
       autoCapitalize="sentences" autoCorrect
       style={{ ...LTR, minHeight: minHeight ?? 44, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, paddingHorizontal: 12,
         paddingVertical: multiline ? 10 : 0, fontFamily: fonts.regular, fontSize: 15, color: c.ink, textAlignVertical: multiline ? 'top' : 'center', flex: 1, minWidth: 0 }} />
+  );
+}
+
+/** قائمة مفصولة بفواصل («goes, went»): يحتفظ بالنص كما يُكتب (الفاصلة والمسافة) ويُرسل القائمة المحلّلة */
+const parseList = (t: string) => t.split(/[,،]/).map((x) => x.trim()).filter(Boolean);
+export function ListInput({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string }) {
+  const [raw, setRaw] = useState(() => value.join(', '));
+  // تغيير من الخارج (تراجع، مزامنة): نحدّث النص فقط إن اختلفت القائمة فعلاً
+  useEffect(() => {
+    if (parseList(raw).join('\u0001') !== value.join('\u0001')) setRaw(value.join(', '));
+  }, [value.join('\u0001')]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <EnInput value={raw} onChange={(t) => { setRaw(t); onChange(parseList(t)); }} placeholder={placeholder} />;
+}
+
+/** درجة تُكتب مباشرة (مع − و+)، تقبل أنصاف الدرجات */
+export function MarksInput({ value, onChange, max = 200 }: { value: number; onChange: (v: number) => void; max?: number }) {
+  const { c } = useTheme();
+  const [raw, setRaw] = useState(String(value));
+  useEffect(() => { if (Number(raw) !== value) setRaw(String(value)); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (v: number) => { const x = Math.max(0, Math.min(max, Math.round(v * 2) / 2)); setRaw(String(x)); onChange(x); };
+  const btn = (name: 'minus' | 'plus', d: number, label: string) => (
+    <PressScale onPress={() => set((Number(raw) || 0) + d)} accessibilityLabel={label} scaleTo={0.9}
+      style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
+      <T weight="bold" size={20} color={c.accent}>{name === 'plus' ? '+' : '−'}</T>
+    </PressScale>
+  );
+  return (
+    <Row gap={6}>
+      {btn('minus', -1, 'إنقاص درجة')}
+      <TextInput value={raw} keyboardType="decimal-pad" selectTextOnFocus accessibilityLabel="الدرجة"
+        onChangeText={(t) => { const v = t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[^0-9.]/g, ''); setRaw(v); const n = Number(v); if (v !== '' && Number.isFinite(n)) onChange(Math.min(max, n)); }}
+        onBlur={() => set(Number(raw) || 0)}
+        style={{ width: 58, height: 40, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, textAlign: 'center', fontFamily: fonts.bold, fontSize: 17, color: c.ink }} />
+      {btn('plus', 1, 'زيادة درجة')}
+      <T dim size={12}>درجة</T>
+    </Row>
   );
 }
 
@@ -72,8 +109,14 @@ export function ItemEditor({ item, onChange }: { item: ExamItem; onChange: (next
       return (
         <View style={{ gap: 8 }}>
           <EnInput value={item.text} onChange={(text) => set({ text })} placeholder="She ___ (go) to school every day." />
-          <EnInput value={item.answers.join(', ')} onChange={(v) => set({ answers: v.split(',').map((x) => x.trim()).filter(Boolean) })} placeholder="Answer(s): goes" />
-          <T dim size={12}>اكتب «___» مكان الفراغ (ثلاث شرطات سفلية أو أكثر)</T>
+          <ListInput value={item.answers} onChange={(answers) => set({ answers })} placeholder="Answer(s): goes  —  more than one: goes, has gone" />
+          <Row gap={8} style={{ justifyContent: 'space-between' }}>
+            <T dim size={12} style={{ flex: 1 }}>اكتب «___» مكان الفراغ، أو اضغط زر الفراغ</T>
+            <PressScale onPress={() => set({ text: `${item.text.replace(/\s+$/, '')} ___ ` })} accessibilityLabel="إدراج فراغ"
+              style={{ paddingHorizontal: 12, height: 36, borderRadius: 18, borderWidth: 1, borderColor: c.line, justifyContent: 'center' }}>
+              <T size={13} weight="bold" color={c.accent}>+ ___</T>
+            </PressScale>
+          </Row>
         </View>
       );
     case 'match':

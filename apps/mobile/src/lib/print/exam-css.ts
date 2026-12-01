@@ -14,15 +14,19 @@ export const EXAM_CSS = `
 .only{font-style:italic;font-weight:400}
 .it{margin:0 0 1.6mm;padding-left:7mm;line-height:1.7;position:relative}
 .it .n{position:absolute;left:1mm;font-weight:700}
-.it.half{display:inline-block;width:49%;vertical-align:top}
+.row2{display:flex;direction:ltr;gap:4mm}
+.row2 .it{flex:1;min-width:0}
 .opts{display:flex;flex-wrap:wrap;gap:1mm 9mm;padding-left:2mm}
 .gap{display:inline-block;min-width:26mm;border-bottom:1px solid #222;height:1em}
+.gap.wide{min-width:70mm}
 .tf .gap{min-width:14mm}
 .dir{font-style:italic}
-.lines{margin-top:1mm}
+.atom.lines{margin:0 0 1.2mm 7mm}
 .ln{border-bottom:1px dotted #777;height:7mm}
-.passage{border:1px solid #333;padding:2.5mm 3.5mm;margin:1mm 0 2.5mm 3mm;line-height:1.75;text-align:justify}
-.passage p{margin:0 0 1.5mm;text-indent:6mm}
+.atom.passage{border:1px solid #333;border-top:0;border-bottom:0;padding:0 3.5mm 1.5mm;margin:0 0 0 3mm;line-height:1.75;text-align:justify}
+.atom.passage.pfirst{border-top:1px solid #333;padding-top:2.5mm;margin-top:1mm}
+.atom.passage.plast{border-bottom:1px solid #333;padding-bottom:2.5mm;margin-bottom:2.5mm}
+.passage p{margin:0;text-indent:6mm}
 .passage .ptitle{text-align:center;font-weight:700;margin-bottom:1mm}
 .box{display:flex;flex-wrap:wrap;justify-content:center;gap:2mm 6mm;border:1px solid #333;padding:2mm 3mm;margin:0 0 2mm 7mm}
 .box span{font-weight:700}
@@ -42,4 +46,7 @@ table.sheet{border-collapse:collapse;margin:1mm 0 3mm}
 table.sheet td{padding:1mm 2.5mm;text-align:center}
 table.sheet td:first-child{font-weight:700;text-align:right;padding-right:4mm}
 .bub{display:inline-block;width:6mm;height:6mm;line-height:6mm;border:1px solid #222;border-radius:50%;font-size:.85em}
+.shorthead{display:flex;gap:2mm;align-items:baseline;border-bottom:1.5px solid #111;padding-bottom:1.5mm;margin-bottom:3mm}
+.shorthead .mk{margin-left:auto;font-weight:700}
+.sheetg{break-inside:avoid}
 `;

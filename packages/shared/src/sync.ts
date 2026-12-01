@@ -71,7 +71,7 @@ export const SERVER_COLUMNS: Record<TableName, readonly string[]> = {
 /** النصوص الإلزامية وحدّها الأقصى في الخادم (char_length between 1 and N) */
 const REQUIRED_TEXT: Partial<Record<TableName, Record<string, number>>> = {
   classes: { name: 120 }, sections: { name: 40 }, students: { name: 160 }, gradebooks: { title: 160 },
-  tasks: { title: 300 }, lesson_plans: { title: 300 }, student_notes: { text: 2000 },
+  tasks: { title: 300 }, lesson_plans: { title: 300 }, student_notes: { text: 2000 }, exams: { title: 200 },
 };
 /** أعمدة الأعداد الصحيحة (int) في الخادم */
 const INTEGERS: Partial<Record<TableName, string[]>> = {

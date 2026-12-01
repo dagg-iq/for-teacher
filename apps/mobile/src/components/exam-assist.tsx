@@ -42,7 +42,7 @@ const ERR: Record<string, string> = {
 /** وصف العنصر للتدقيق: النص + الخيارات + الإجابة المسجّلة */
 function describe(it: ExamItem): string {
   switch (it.kind) {
-    case 'mcq': return `${it.stem} | options: ${it.options.filter(Boolean).map((o, i) => `${optionLabel(i)}) ${o}`).join(' ')} | key: ${optionLabel(it.answer)}`;
+    case 'mcq': return `${it.stem} | options: ${it.options.filter(Boolean).map((o, i) => `${optionLabel(i)}) ${o}`).join(' ')} | key: ${it.answer >= 0 ? optionLabel(it.answer) : '?'}`;
     case 'truefalse': return `${it.text} | key: ${it.answer ? 'True' : 'False'}${it.correction ? ` (${it.correction})` : ''}`;
     case 'blank': return `${it.text} | key: ${it.answers.join(' / ')}`;
     case 'rewrite': return `${it.text} (${it.direction})${it.answer ? ` | key: ${it.answer}` : ''}`;
@@ -128,7 +128,7 @@ export function ExamAssist({ doc, loc, onClose, onAdd }: { doc: ExamDoc; loc: { 
       ) : null}
 
       <Button title={busy ? 'يعمل…' : action === 'proofread' ? 'دقّق' : 'ولّد الأسئلة'} icon="sparkle" disabled={!canRun} onPress={run} />
-      {busy ? <Row gap={8} style={{ justifyContent: 'center' }}><ActivityIndicator color={c.accent} /><T dim size={13}>يكتب المساعد… (حتى ٣٠ ثانية)</T></Row> : null}
+      {busy ? <Row gap={8} style={{ justifyContent: 'center' }}><ActivityIndicator color={c.accent} /><T dim size={13}>يكتب المساعد… (قد يستغرق حتى دقيقة)</T></Row> : null}
       {error ? <T size={13} color="#C8312B">{error}</T> : null}
 
       {issues ? (

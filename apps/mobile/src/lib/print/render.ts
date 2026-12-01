@@ -55,6 +55,8 @@ export interface PrintDoc {
   head?: string;
   /** بلا تواقيع في آخر المطبوع */
   noSign?: boolean;
+  /** مستند إنكليزي (ورقة أسئلة): تذييل «Page x of y» بلا شعار التطبيق وأرقام لاتينية */
+  en?: boolean;
 }
 
 export interface Overrides {
@@ -272,12 +274,12 @@ export async function renderDoc(doc: PrintDoc, style: PrintStyle, layout: PrintL
   ].join('\n');
 
   const footParts = [
-    style.brand ? '<span class="brand">أُعدّ بتطبيق نَهج</span>' : '<span></span>',
-    style.pageNumbers ? '<span>صفحة <i class="pn"></i> من <i class="pt"></i></span>' : '<span></span>',
+    style.brand && !doc.en ? '<span class="brand">أُعدّ بتطبيق نَهج</span>' : '<span></span>',
+    style.pageNumbers ? (doc.en ? '<span dir="ltr">Page <i class="pn"></i> of <i class="pt"></i></span>' : '<span>صفحة <i class="pn"></i> من <i class="pt"></i></span>') : '<span></span>',
     style.printDate ? `<span>${esc(formatNumericDate(new Date(), false))}</span>` : '<span></span>',
   ];
   const footText = style.footerText.trim();
-  const hasFoot = style.brand || style.pageNumbers || style.printDate || !!footText;
+  const hasFoot = (style.brand && !doc.en) || style.pageNumbers || style.printDate || !!footText;
   const footHtml = `${footText ? `<div class="ftxt">${esc(footText)}</div>` : ''}<div class="frow">${footParts.join('')}</div>`;
   const wm = style.watermark.trim();
 
@@ -337,7 +339,7 @@ ${doc.kind === 'exam' ? EXAM_CSS : ''}
 <div id="flow">${flow}</div>
 ${hasFoot ? `<template id="foot-tpl">${footHtml}</template>` : ''}
 ${wm ? `<template id="wm-tpl"><div class="wm">${esc(wm)}</div></template>` : ''}
-<script>${PAGINATE.replace('__REPEAT__', String(style.repeatHeader)).replace('__ARAB__', String(getDigitStyle() === 'arab'))}</script>
+<script>${PAGINATE.replace('__REPEAT__', String(style.repeatHeader)).replace('__ARAB__', String(getDigitStyle() === 'arab' && !doc.en))}</script>
 </body></html>`;
   return { html, landscape };
 }
