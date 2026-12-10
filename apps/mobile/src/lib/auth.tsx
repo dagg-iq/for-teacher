@@ -8,6 +8,7 @@ import { AppState } from 'react-native';
 import { exportBackup, importBackup, syncState, wipeLocal, type Backup } from '@/data/db';
 import { syncNow, type AccountStatus } from '@/data/sync';
 import { IS_DESKTOP, SYNC_BACKEND } from './config';
+import { onConnectivity } from './online';
 import { unregisterDevice } from './push';
 import { isConfigured, supabase } from './supabase';
 
@@ -110,6 +111,34 @@ async function fetchStatus(uid: string): Promise<GateStatus> {
   }
 }
 
+/**
+ * الجلسة المحفوظة على الجهاز كما هي. بلا إنترنت تنتهي صلاحية رمز الدخول (بعد ساعة) ويتعذّر تجديده،
+ * فتُرجع getSession «لا جلسة» رغم أن الحساب ما زال مسجّلاً على الهاتف. نعتمد هذه النسخة حتى يعود الاتصال
+ * ويُجدَّد الرمز. (عند الخروج أو رفض الخادم للرمز تحذفها Supabase نفسها، فلا تُستعمل.)
+ */
+async function storedSession(): Promise<Session | null> {
+  const key = (supabase.auth as unknown as { storageKey?: string }).storageKey;
+  if (!key) return null;
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Session | { currentSession?: Session };
+    const sess = ('currentSession' in s && s.currentSession ? s.currentSession : s) as Session;
+    return sess?.user?.id && sess.refresh_token ? sess : null;
+  } catch {
+    return null;
+  }
+}
+
+/** getSession مع حدّ زمني (الشبكة البطيئة أو الواي فاي بلا إنترنت) ثم الرجوع للجلسة المحفوظة */
+async function loadSession(): Promise<Session | null> {
+  const live = await Promise.race([
+    supabase.auth.getSession().then(({ data }) => data.session, () => null),
+    new Promise<undefined>((r) => setTimeout(() => r(undefined), 4000)),
+  ]);
+  return live ?? (await storedSession());
+}
+
 type DesktopBridge = { openExternal?: (url: string) => Promise<unknown>; onDeepLink?: (cb: (url: string) => void) => () => void };
 const desktop = (): DesktopBridge | null => (IS_DESKTOP ? ((window as unknown as { nahjDesktop?: DesktopBridge }).nahjDesktop ?? null) : null);
 
@@ -154,22 +183,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!isConfigured) return;
     let alive = true;
     let hadSession = false;
-    supabase.auth.getSession().then(async ({ data }) => {
-      hadSession = !!data.session;
+    loadSession().then(async (s) => {
+      hadSession = !!s;
       if (!alive) return;
-      if (data.session) await claimLocalData(data.session.user.id);
-      setSession(data.session);
+      if (s) await claimLocalData(s.user.id);
+      setSession(s);
       setReady(true);
     }).catch(() => setReady(true));
     const { data: sub } = supabase.auth.onAuthStateChange((e, s) => {
       if (e === 'SIGNED_IN' && s && !hadSession) signedInAt = Date.now();
-      hadSession = !!s;
       (async () => {
-        if (s) await claimLocalData(s.user.id);
-        setSession(s);
+        // بلا إنترنت قد تصل «لا جلسة» لأن الرمز لم يُجدَّد؛ لا نُخرج المدرس ما دامت الجلسة محفوظة على الجهاز
+        const next = s ?? (e === 'SIGNED_OUT' ? null : await storedSession());
+        hadSession = !!next;
+        if (!alive) return;
+        if (next) await claimLocalData(next.user.id);
+        setSession((cur) => (cur && next && cur.access_token === next.access_token ? cur : next));
       })();
     });
-    return () => { alive = false; sub.subscription.unsubscribe(); };
+    // عند عودة الإنترنت أو العودة للتطبيق: نجدّد الرمز لتعمل المزامنة
+    const refresh = () => {
+      supabase.auth.getSession().then(({ data }) => {
+        if (alive && data.session) setSession((cur) => (cur?.access_token === data.session!.access_token ? cur : data.session));
+      }, () => {});
+    };
+    const off = onConnectivity((on) => { if (on) refresh(); });
+    const app = AppState.addEventListener('change', (a) => { if (a === 'active') refresh(); });
+    return () => { alive = false; sub.subscription.unsubscribe(); off(); app.remove(); };
   }, []);
 
   const value = useMemo<AuthValue>(() => ({
