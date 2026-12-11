@@ -58,12 +58,12 @@ async function prune(uid: string) {
   if (old.length) await supabase.storage.from(BUCKET).remove(old);
 }
 
-/** ينزّل نسخة ويدمجها مع البيانات الحالية (الأحدث من كل سجل يبقى). يعيد عدد السجلات المستعادة */
+/** ينزّل نسخة ويعيد كل ما فيها كما كان (حتى المحذوف بعدها). يعيد عدد السجلات المستعادة */
 export async function restoreCloudBackup(path: string): Promise<number> {
   const { data, error } = await supabase.storage.from(BUCKET).download(path);
   if (error || !data) throw error ?? new Error('تعذّر تنزيل النسخة');
   const b = JSON.parse(await data.text()) as Backup;
-  return importBackup(b);
+  return importBackup(b, 'restore');
 }
 
 export async function deleteCloudBackup(path: string): Promise<void> {

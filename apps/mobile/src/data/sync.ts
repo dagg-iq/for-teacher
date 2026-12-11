@@ -12,7 +12,7 @@ import { isOnline, onConnectivity } from '@/lib/online';
 import { isConfigured, supabase } from '@/lib/supabase';
 import { backend } from './backends';
 import { maybeAutoBackup } from './cloud-backup';
-import { getSettings, onLocalChange, syncState } from './db';
+import { getSettings, onBeforeWipe, onLocalChange, syncState } from './db';
 
 export type AccountStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 /** waiting: الحساب لم يُفعّله المدير بعد (أو موقوف) — البيانات تبقى على الجهاز حتى التفعيل */
@@ -35,6 +35,13 @@ let userId: string | null = null;
 /** يتغير عند الخروج أو تبديل الحساب: أي مزامنة قديمة جارية تتوقف قبل أن تكتب شيئاً */
 let generation = 0;
 class Stale extends Error {}
+
+// المسح المحلي (خروج مع حذف، أو «مسح نهائياً»): نُبطل المزامنة الجارية وننتظر توقفها قبل المسح
+onBeforeWipe(async () => {
+  generation++;
+  const r = running;
+  if (r) await Promise.race([r.catch(() => {}), new Promise((ok) => setTimeout(ok, 5000))]);
+});
 
 export function syncNow(): Promise<void> {
   if (!isConfigured || !userId) return Promise.resolve();
@@ -147,6 +154,8 @@ async function pushIsolating(t: TableName, rows: Base[], uid: string, alive: () 
     return [];
   } catch (e) {
     if (e instanceof Stale || isNetwork(e)) throw e;
+    // خطأ دخول/صلاحية يخص الدفعة كلها (رمز منتهٍ، حساب غير مفعّل): لا نقسّم الدفعة إلى مئات الطلبات
+    if (isAuthError(e)) throw e;
     alive();
     if (rows.length === 1) {
       console.warn('[sync] rejected', t, rows[0].id, errText(e));
@@ -155,6 +164,13 @@ async function pushIsolating(t: TableName, rows: Base[], uid: string, alive: () 
     const mid = Math.ceil(rows.length / 2);
     return [...await pushIsolating(t, rows.slice(0, mid), uid, alive), ...await pushIsolating(t, rows.slice(mid), uid, alive)];
   }
+}
+
+function isAuthError(e: unknown): boolean {
+  const o = e as { code?: string; status?: number; message?: string } | null;
+  const m = `${o?.code ?? ''} ${o?.message ?? errText(e)}`;
+  // ملاحظة: 42501/403 (رفض صلاحية الصف) قد يخص صفاً واحداً (نسخة حساب آخر) فيبقى التقسيم له
+  return o?.status === 401 || /PGRST30[0-3]|JWT|jwt expired|invalid token/i.test(m);
 }
 
 /** آخر خطأ مزامنة يُحفظ في حساب المدرّس (يراه المدير في لوحة الإدارة) — مرة عند كل تغيّر فقط */
