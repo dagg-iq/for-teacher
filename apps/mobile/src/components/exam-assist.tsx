@@ -43,7 +43,7 @@ const ERR: Record<string, string> = {
 function describe(it: ExamItem): string {
   switch (it.kind) {
     case 'mcq': return `${it.stem} | options: ${it.options.filter(Boolean).map((o, i) => `${optionLabel(i)}) ${o}`).join(' ')} | key: ${it.answer >= 0 ? optionLabel(it.answer) : '?'}`;
-    case 'truefalse': return `${it.text} | key: ${it.answer ? 'True' : 'False'}${it.correction ? ` (${it.correction})` : ''}`;
+    case 'truefalse': return `${it.text} | key: ${it.answer == null ? '?' : it.answer ? 'True' : 'False'}${it.correction ? ` (${it.correction})` : ''}`;
     case 'blank': return `${it.text} | key: ${it.answers.join(' / ')}`;
     case 'rewrite': return `${it.text} (${it.direction})${it.answer ? ` | key: ${it.answer}` : ''}`;
     case 'correct': case 'missing': return `${it.text} | key: ${it.answer}`;
