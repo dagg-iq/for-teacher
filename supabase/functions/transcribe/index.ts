@@ -3,9 +3,11 @@
 // للحسابات المفعّلة فقط؛ المفتاح GROQ_API_KEY يبقى في الخادم.
 //   POST multipart/form-data { file, prompt? }
 import { HttpError, handler, json } from '../_shared/cors.ts';
+import { takeQuota } from '../_shared/quota.ts';
 import { admin, requireUser } from '../_shared/supabase.ts';
 
 const MAX_BYTES = 1_500_000; // ~45 ثانية WAV 16 كيلوهرتز
+const DAILY = Number(Deno.env.get('TRANSCRIBE_DAILY') || 1500); // جمل في اليوم
 const approved = new Map<string, number>(); // ذاكرة قصيرة: لا نسأل القاعدة مع كل جملة
 
 interface Seg { text: string; no_speech_prob?: number; avg_logprob?: number; compression_ratio?: number }
@@ -18,9 +20,10 @@ Deno.serve(handler(async (req) => {
   const until = approved.get(user.id) ?? 0;
   if (until < Date.now()) {
     const { data } = await admin().from('teacher_accounts').select('status').eq('id', user.id).maybeSingle();
-    if (data && data.status !== 'approved') throw new HttpError(403, 'not-approved');
+    if (data?.status !== 'approved') throw new HttpError(403, 'not-approved');
     approved.set(user.id, Date.now() + 10 * 60 * 1000);
   }
+  await takeQuota(user.id, 'transcribe', DAILY);
 
   const form = await req.formData().catch(() => null);
   const file = form?.get('file');
