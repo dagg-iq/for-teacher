@@ -24,7 +24,8 @@ export type ItemKind =
 export interface ItemBase { id: string; kind: ItemKind }
 export interface PassageItem extends ItemBase { kind: 'passage'; text: string; title?: string; numberLines?: boolean }
 export interface McqItem extends ItemBase { kind: 'mcq'; stem: string; options: string[]; answer: number }
-export interface TrueFalseItem extends ItemBase { kind: 'truefalse'; text: string; answer: boolean; correction?: string }
+/** answer = null: لم يحدّد المدرس الإجابة بعد (مثل الاختيار -1) */
+export interface TrueFalseItem extends ItemBase { kind: 'truefalse'; text: string; answer: boolean | null; correction?: string }
 /** «She ___ (go) to school.» — كل «___» فراغ، والإجابات بالترتيب */
 export interface BlankItem extends ItemBase { kind: 'blank'; text: string; answers: string[] }
 /** أزواج صحيحة؛ العمود الثاني يُخلط عند الطباعة */
@@ -93,7 +94,7 @@ export function newItem(kind: ItemKind): ExamItem {
   switch (kind) {
     case 'passage': return { id, kind, text: '' };
     case 'mcq': return { id, kind, stem: '', options: ['', '', ''], answer: -1 };
-    case 'truefalse': return { id, kind, text: '', answer: true };
+    case 'truefalse': return { id, kind, text: '', answer: null };
     case 'blank': return { id, kind, text: '', answers: [] };
     case 'match': return { id, kind, pairs: [{ a: '', b: '' }, { a: '', b: '' }, { a: '', b: '' }] };
     case 'short': return { id, kind, text: '', lines: 1 };
@@ -158,9 +159,18 @@ export function distributeMarks(doc: ExamDoc, total = doc.total): ExamDoc {
 }
 
 // ------------------------------------------------------------------ التحقق قبل الطباعة
-export interface ExamIssue { level: 'error' | 'warn'; text: string; where?: string }
+/** موضع في الورقة: السؤال والفرع (والعنصر إن وُجد) — للانتقال إليه من قائمة الملاحظات */
+export interface ExamLoc { q: number; p: number; i?: number }
+export interface ExamIssue { level: 'error' | 'warn'; text: string; where?: string; loc?: ExamLoc; itemId?: string }
 
-const gaps = (s: string) => (s.match(/_{3,}|…{2,}|\.{4,}/g) ?? []).length;
+export const gapCount = (s: string) => (s.match(/_{3,}|…{2,}|\.{4,}/g) ?? []).length;
+const gaps = gapCount;
+
+/** رقم العنصر كما يظهر للطالب (القطعة والنص الحر بلا رقم) */
+export function itemNumbers(p: ExamPart): (number | null)[] {
+  let n = 0;
+  return p.items.map((it) => (it.kind === 'passage' || it.kind === 'free' ? null : ++n));
+}
 
 export function validateExam(doc: ExamDoc): ExamIssue[] {
   const out: ExamIssue[] = [];
@@ -170,36 +180,156 @@ export function validateExam(doc: ExamDoc): ExamIssue[] {
   if (!doc.questions.length) out.push({ level: 'error', text: 'لا أسئلة في الورقة' });
   doc.questions.forEach((q, qi) => {
     const qn = `Q${qi + 1}`;
+    if (!q.parts.length) out.push({ level: 'warn', text: 'سؤال بلا فروع', where: qn, loc: { q: qi, p: 0 } });
     q.parts.forEach((p, pi) => {
       const where = `${qn} ${partLabel(pi)})`;
-      if (!p.items.length) out.push({ level: 'warn', text: 'فرع بلا عناصر', where });
-      if (!(Number(p.marks) > 0)) out.push({ level: 'warn', text: 'فرع بلا درجة', where });
-      if (p.answerOnly && p.answerOnly > countAnswerable(p)) out.push({ level: 'error', text: `«أجب عن ${p.answerOnly}» أكثر من عدد العناصر`, where });
+      const ploc = { q: qi, p: pi };
+      if (!p.items.length) out.push({ level: 'warn', text: 'فرع بلا عناصر', where, loc: ploc });
+      if (!(Number(p.marks) > 0)) out.push({ level: 'warn', text: 'فرع بلا درجة', where, loc: ploc });
+      if (!p.title.trim() && p.items.length) out.push({ level: 'warn', text: 'فرع بلا تعليمة', where, loc: ploc });
+      if (p.answerOnly && p.answerOnly > countAnswerable(p)) out.push({ level: 'error', text: `«أجب عن ${p.answerOnly}» أكثر من عدد العناصر`, where, loc: ploc });
       const boxNeed = p.items.reduce((s, it) => s + (it.kind === 'blank' ? Math.max(1, gaps(it.text)) : 0), 0);
-      if (p.box?.length && boxNeed > p.box.length) out.push({ level: 'warn', text: 'كلمات الصندوق أقل من عدد الفراغات', where });
+      if (p.box?.length && boxNeed > p.box.length) out.push({ level: 'warn', text: 'كلمات الصندوق أقل من عدد الفراغات', where, loc: ploc });
+      const nums = itemNumbers(p);
       p.items.forEach((it, ii) => {
-        const w = `${where} عنصر ${ii + 1}`;
+        const w = `${where} ${nums[ii] ? nums[ii] : ITEM_LABEL[it.kind]}`;
+        const push = (level: ExamIssue['level'], text: string) => out.push({ level, text, where: w, loc: { q: qi, p: pi, i: ii }, itemId: it.id });
         if (isEmptyItem(it)) { empty++; return; }
         if (it.kind === 'mcq') {
           const opts = it.options.filter((o) => o.trim());
-          if (!it.stem.trim()) out.push({ level: 'error', text: 'سؤال اختيار بلا نص', where: w });
-          else if (opts.length < 2) out.push({ level: 'error', text: 'الاختيار يحتاج خيارين على الأقل', where: w });
-          else if (!(it.answer >= 0 && it.answer < it.options.length && it.options[it.answer]?.trim())) out.push({ level: 'error', text: 'لم تُحدَّد الإجابة الصحيحة', where: w });
-          if (new Set(opts.map((o) => o.trim().toLowerCase())).size !== opts.length) out.push({ level: 'warn', text: 'خيارات مكررة', where: w });
+          if (!it.stem.trim()) push('error', 'سؤال اختيار بلا نص');
+          else if (opts.length < 2) push('error', 'الاختيار يحتاج خيارين على الأقل');
+          else if (!(it.answer >= 0 && it.answer < it.options.length && it.options[it.answer]?.trim())) push('error', 'لم تُحدَّد الإجابة الصحيحة');
+          if (new Set(opts.map((o) => o.trim().toLowerCase())).size !== opts.length) push('warn', 'خيارات مكررة');
+        } else if (it.kind === 'truefalse') {
+          if (!it.text.trim()) push('error', 'صح أم خطأ بلا جملة');
+          else if (it.answer == null) push('error', 'لم تُحدَّد الإجابة (صح أم خطأ)');
         } else if (it.kind === 'match') {
-          if (it.pairs.filter((x) => x.a.trim() && x.b.trim()).length < 2) out.push({ level: 'error', text: 'التوصيل يحتاج زوجين على الأقل', where: w });
+          if (it.pairs.filter((x) => x.a.trim() && x.b.trim()).length < 2) push('error', 'التوصيل يحتاج زوجين على الأقل');
         } else if (it.kind === 'blank') {
-          if (!gaps(it.text)) out.push({ level: 'warn', text: 'لا فراغ «___» في الجملة', where: w });
+          const g = gaps(it.text);
+          if (!it.text.trim()) push('error', 'أكمل الفراغ بلا جملة');
+          else if (!g) push('warn', 'لا فراغ «___» في الجملة');
+          else if (!it.answers.length) push('warn', 'لا إجابة للفراغ في المفتاح');
         } else if (it.kind === 'order') {
-          if (it.sentence.trim().split(/\s+/).length < 3) out.push({ level: 'warn', text: 'جملة الترتيب قصيرة جداً', where: w });
+          if (it.sentence.trim().split(/\s+/).length < 3) push('warn', 'جملة الترتيب قصيرة جداً');
+        } else if ((it.kind === 'correct' || it.kind === 'missing') && !it.answer.trim()) {
+          if (!it.text.trim()) push('error', `${ITEM_LABEL[it.kind]} فارغ`);
+          else push('warn', 'لا إجابة في المفتاح');
         } else if ('text' in it && it.kind !== 'writing' && !String(it.text ?? '').trim()) {
-          out.push({ level: 'error', text: `${ITEM_LABEL[it.kind]} فارغ`, where: w });
+          push('error', `${ITEM_LABEL[it.kind]} فارغ`);
         }
       });
     });
   });
   if (empty) out.push({ level: 'warn', text: `${empty} عنصر فارغ من القالب — لن يُطبع؛ املأه أو احذفه` });
   return out;
+}
+
+// ------------------------------------------------------------------ عمليات على شجرة الورقة (نقية، تعيد ورقة جديدة)
+/** نسخة تمسّ المسار المعدّل فقط (لا نسخ عميق للورقة كلها مع كل حرف) */
+export function updatePart(doc: ExamDoc, qi: number, pi: number, fn: (p: ExamPart) => ExamPart): ExamDoc {
+  const q = doc.questions[qi];
+  const p = q?.parts[pi];
+  if (!p) return doc;
+  const parts = [...q.parts];
+  parts[pi] = fn(p);
+  const questions = [...doc.questions];
+  questions[qi] = { ...q, parts };
+  return { ...doc, questions };
+}
+export function updateQuestion(doc: ExamDoc, qi: number, fn: (q: ExamQuestion) => ExamQuestion): ExamDoc {
+  const q = doc.questions[qi];
+  if (!q) return doc;
+  const questions = [...doc.questions];
+  questions[qi] = fn(q);
+  return { ...doc, questions };
+}
+export function updateItem(doc: ExamDoc, loc: Required<ExamLoc>, item: ExamItem): ExamDoc {
+  return updatePart(doc, loc.q, loc.p, (p) => { const items = [...p.items]; items[loc.i] = item; return { ...p, items }; });
+}
+/** ينقل عنصراً إلى فرع آخر (في آخره، أو في موضع محدد) */
+export function moveItem(doc: ExamDoc, from: Required<ExamLoc>, to: ExamLoc): ExamDoc {
+  const it = doc.questions[from.q]?.parts[from.p]?.items[from.i];
+  if (!it || !doc.questions[to.q]?.parts[to.p]) return doc;
+  let d = updatePart(doc, from.q, from.p, (p) => ({ ...p, items: p.items.filter((_, k) => k !== from.i) }));
+  d = updatePart(d, to.q, to.p, (p) => {
+    const items = [...p.items];
+    const at = to.i == null ? items.length : Math.max(0, Math.min(items.length, to.i));
+    items.splice(at, 0, it);
+    return { ...p, items };
+  });
+  return d;
+}
+/** ينقل فرعاً إلى سؤال آخر */
+export function movePart(doc: ExamDoc, from: { q: number; p: number }, toQ: number): ExamDoc {
+  const part = doc.questions[from.q]?.parts[from.p];
+  if (!part || !doc.questions[toQ] || toQ === from.q) return doc;
+  let d = updateQuestion(doc, from.q, (q) => ({ ...q, parts: q.parts.filter((_, k) => k !== from.p) }));
+  d = updateQuestion(d, toQ, (q) => ({ ...q, parts: [...q.parts, part] }));
+  return d;
+}
+/** تبديل موضعين في مصفوفة (للتحريك للأعلى/الأسفل) */
+export function swapAt<T>(arr: T[], i: number, j: number): T[] {
+  if (i < 0 || j < 0 || i >= arr.length || j >= arr.length) return arr;
+  const a = [...arr];
+  [a[i], a[j]] = [a[j], a[i]];
+  return a;
+}
+
+/** ملخص الدرجات: لكل سؤال درجته ونسبته وعدد عناصره */
+export function examSummary(doc: ExamDoc) {
+  const sum = examMarks(doc);
+  return {
+    sum,
+    total: doc.total,
+    diff: round2(doc.total - sum),
+    questions: doc.questions.map((q, qi) => {
+      const marks = questionMarks(q);
+      return {
+        label: questionLabel(qi), marks, optional: !!q.optional,
+        share: doc.total > 0 ? marks / doc.total : 0,
+        items: q.parts.reduce((s, p) => s + countAnswerable(p), 0),
+        parts: q.parts.map((p, pi) => ({ label: partLabel(pi), marks: Number(p.marks) || 0, items: countAnswerable(p), title: p.title })),
+      };
+    }),
+  };
+}
+
+/** درجة مكتوبة بأي شكل: «١٫٥»، «1,5»، «2.5» ← رقم (أو null) */
+export function parseMarks(raw: string): number | null {
+  const t = raw
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/[٫,،]/g, '.')
+    .replace(/[^0-9.]/g, '');
+  if (!t || t === '.') return null;
+  const n = Number(t.replace(/\.(?=.*\.)/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+// ------------------------------------------------------------------ فروع جاهزة (تعليمة + نوع + عدد + درجة)
+export interface PartPreset { key: string; label: string; title: string; kind: ItemKind; count: number; marks: number; box?: boolean; extra?: ItemKind }
+export const PART_PRESETS: PartPreset[] = [
+  { key: 'mcq', label: 'اختر الصحيح', title: 'Choose the correct word.', kind: 'mcq', count: 5, marks: 10 },
+  { key: 'box', label: 'املأ الفراغ من الصندوق', title: 'Fill in the blanks with words from the box.', kind: 'blank', count: 5, marks: 10, box: true },
+  { key: 'verbs', label: 'صحّح الأفعال', title: 'Correct the verbs between brackets.', kind: 'blank', count: 5, marks: 10 },
+  { key: 'tf', label: 'صح أم خطأ', title: 'Write True or False. Correct the false statements.', kind: 'truefalse', count: 5, marks: 10 },
+  { key: 'reading', label: 'قطعة + أسئلة', title: 'Read the following passage carefully, then answer the questions below.', kind: 'short', count: 4, marks: 10, extra: 'passage' },
+  { key: 'rewrite', label: 'افعل كما مطلوب', title: 'Do as required between brackets.', kind: 'rewrite', count: 4, marks: 10 },
+  { key: 'match', label: 'التوصيل', title: 'Match the words in A with their meanings in B.', kind: 'match', count: 1, marks: 5 },
+  { key: 'order', label: 'رتّب الكلمات', title: 'Rearrange the following words to make meaningful sentences.', kind: 'order', count: 4, marks: 8 },
+  { key: 'correct', label: 'صحّح الأخطاء', title: 'Correct the mistakes in the following sentences.', kind: 'correct', count: 4, marks: 8 },
+  { key: 'dialogue', label: 'أكمل الحوار', title: 'Complete the following dialogue.', kind: 'dialogue', count: 1, marks: 5 },
+  { key: 'punct', label: 'الترقيم', title: 'Rewrite the following sentence using correct punctuation.', kind: 'punctuate', count: 1, marks: 5 },
+  { key: 'missing', label: 'الحروف الناقصة', title: 'Fill in the missing letters.', kind: 'missing', count: 5, marks: 5 },
+  { key: 'writing', label: 'إنشاء', title: 'Write a paragraph of about 60 words about the following topic.', kind: 'writing', count: 1, marks: 10 },
+];
+export function partFromPreset(ps: PartPreset): ExamPart {
+  const items = [...(ps.extra ? [newItem(ps.extra)] : []), ...Array.from({ length: ps.count }, () => newItem(ps.kind))];
+  const part = newPart(ps.title, ps.marks, items);
+  if (ps.box) part.box = [];
+  return part;
 }
 
 const countAnswerable = (p: ExamPart) => p.items.filter((i) => i.kind !== 'passage' && i.kind !== 'free').length;
@@ -291,7 +421,7 @@ export function answerKey(doc: ExamDoc, variant = 0): { question: string; part: 
       const label = String(n);
       switch (it.kind) {
         case 'mcq': lines.push({ label, answer: it.answer >= 0 && it.options[it.answer]?.trim() ? `${optionLabel(it.answer)}) ${it.options[it.answer]}` : '—' }); break;
-        case 'truefalse': lines.push({ label, answer: it.answer ? 'True' : `False${it.correction ? ` — ${it.correction}` : ''}` }); break;
+        case 'truefalse': lines.push({ label, answer: it.answer == null ? '—' : it.answer ? 'True' : `False${it.correction ? ` — ${it.correction}` : ''}` }); break;
         case 'blank': lines.push({ label, answer: it.answers.join(' / ') || '—' }); break;
         case 'match': {
           const ord = matchOrder(it, variant);
@@ -537,6 +667,76 @@ function parseBlock(block: string): ExamItem | null {
   it.text = one;
   if (ans) it.answer = ans;
   return it;
+}
+
+// ------------------------------------------------------------------ لصق ورقة كاملة (Q1/ … A) … (10 Marks))
+const Q_HEAD = /^\s*(?:Q|Question|س)\s*\.?\s*(\d{1,2})\s*[/).:\-]?\s*(.*)$/i;
+const P_HEAD = /^\s*([A-F])\s*[).\-]\s*(.{6,})$/;
+const MARKS_RE = /\(?\s*(\d{1,3}(?:[.,]\d)?)\s*(?:marks?|degrees?|m\b|pts?|points?|درجات|درجة)\s*\)?/i;
+const INSTR = /^(read|choose|fill|complete|write|match|correct|answer|rewrite|rearrange|put|do|give|find|use|join|change|underline|circle|punctuate|translate|describe|make|tick|order|say|ask|look|listen|compose)\b/i;
+
+function stripMarks(t: string): { title: string; marks?: number } {
+  const m = t.match(MARKS_RE);
+  if (!m) return { title: t.trim() };
+  return { title: t.replace(m[0], '').replace(/[\s:\-]+$/, '').trim(), marks: Number(m[1].replace(',', '.')) };
+}
+
+/**
+ * يقرأ ورقة كاملة ملصوقة: «Q1/» يبدأ سؤالاً، و«A) Read …» (حرف كبير بعده تعليمة) يبدأ فرعاً،
+ * و«(10 Marks)» درجته؛ وما بين ذلك يُقرأ عناصرَ باللصق الذكي. يعيد null إن لم يجد بنية أسئلة.
+ */
+export function parsePastedPaper(raw: string): ExamQuestion[] | null {
+  const lines = raw.replace(/\r/g, '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).split('\n');
+  if (!lines.some((l) => Q_HEAD.test(l) && !/^\s*\d/.test(l))) return null;
+  const qs: { title: string; parts: { title: string; marks?: number; body: string[] }[] }[] = [];
+  type P = { title: string; marks?: number; body: string[] };
+  let q: { title: string; parts: P[] } | null = null;
+  let part: P | null = null;
+  for (const line of lines) {
+    const qm = line.match(Q_HEAD);
+    if (qm && !/^\s*\d/.test(line)) {
+      const { title: text, marks } = stripMarks(qm[2] ?? '');
+      const nq: (typeof qs)[number] = { title: '', parts: [] };
+      q = nq;
+      qs.push(nq);
+      part = null;
+      // «Q1/ A) Read…» أو «Q1/ Choose… (10 M)» في السطر نفسه
+      const inner = text.match(P_HEAD);
+      if (inner) { part = { title: inner[2].trim(), marks, body: [] }; nq.parts.push(part); }
+      else if (text && (INSTR.test(text) || marks != null)) { part = { title: text, marks, body: [] }; nq.parts.push(part); }
+      else if (text) nq.title = text;
+      continue;
+    }
+    if (!q) continue;
+    const pm = line.match(P_HEAD);
+    if (pm && INSTR.test(pm[2].trim())) {
+      const np: P = { ...stripMarks(pm[2]), body: [] };
+      part = np;
+      q.parts.push(np);
+      continue;
+    }
+    let cur: P | null = part;
+    if (!cur) {
+      const t = line.trim();
+      if (t && INSTR.test(t)) { const np: P = { ...stripMarks(t), body: [] }; part = np; q.parts.push(np); continue; }
+      cur = { title: '', body: [] };
+      part = cur;
+      q.parts.push(cur);
+    }
+    cur.body.push(line);
+  }
+  if (!qs.length) return null;
+  return qs.map((x) => ({
+    id: uuid(),
+    ...(x.title ? { title: x.title } : {}),
+    parts: (x.parts.length ? x.parts : [{ title: '', body: [] }]).map((p) => {
+      const body = p.body.join('\n').trim();
+      const items = body ? parsePasted(body) : [];
+      const part = newPart(p.title, p.marks ?? 0, items);
+      if (/box/i.test(p.title)) part.box = [];
+      return part;
+    }),
+  }));
 }
 
 // ------------------------------------------------------------------ نص العنصر (للبحث والمعاينة المختصرة)

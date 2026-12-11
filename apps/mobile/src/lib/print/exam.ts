@@ -79,7 +79,7 @@ function itemHtml(it: ExamItem, n: number | null, variant: number, o: ExamOpts):
     case 'missing':
       return `<div class="${cls}">${num}<span class="miss">${esc(it.text).replace(/_/g, '_ ')}</span></div>`;
     default:
-      return `<div class="atom free">${esc(it.text).split(/\n{2,}/).map((x) => `<p>${x.replace(/\n/g, '<br>')}</p>`).join('')}</div>`;
+      return `<div class="atom free"${/[\u0600-\u06FF]/.test(it.text) ? ' dir="rtl" style="text-align:right"' : ''}>${esc(it.text).split(/\n{2,}/).map((x) => `<p>${x.replace(/\n/g, '<br>')}</p>`).join('')}</div>`;
   }
 }
 
@@ -177,7 +177,11 @@ const ltr = (html: string) => html.replace(/class="(atom|bh)( |")/g, 'dir="ltr" 
 export function examDoc(id: string, ex: Extras): PrintDoc {
   const row = get('exams', id);
   if (!row?.doc?.questions) throw new Error('الورقة غير موجودة');
-  const doc = row.doc;
+  return examPrintDoc(row.doc, ex);
+}
+
+/** المطبوع من ورقة في الذاكرة (المعاينة الحية داخل المحرّر تستعمله مباشرة) */
+export function examPrintDoc(doc: ExamDoc, ex: Extras): PrintDoc {
   const variant = Math.max(0, Math.min(3, Number(ex.variant ?? 0)));
   const showModel = variant > 0 || !!ex.showModel;
   const keyMode = String(ex.key ?? 'none');

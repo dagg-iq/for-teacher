@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   normalizeAiItems, stripEmpty, isEmptyItem,
   answerKey, buildExam, distributeMarks, examMarks, examVariant, matchOrder, newItem, orderWords, parsePasted, validateExam,
-  type BlankItem, type ExamDoc, type ExamItem, type McqItem, type MatchItem, type OrderItem,
-} from './exam';
+  type BlankItem, type ExamDoc, type ExamItem, type McqItem, type MatchItem, type OrderItem, moveItem, movePart, parseMarks, partFromPreset, PART_PRESETS, parsePastedPaper, type TrueFalseItem } from './exam';
 
 const filled = (total = 60): ExamDoc => {
   const d = buildExam({ template: 'monthly', grade: 'int3', kind: 'monthly1', total });
   for (const q of d.questions) for (const p of q.parts) for (const it of p.items) {
     if (it.kind === 'mcq') { it.stem = 'He ___ a doctor.'; it.options = ['is', 'are', 'am']; it.answer = 0; }
     else if (it.kind === 'blank') { it.text = 'She ___ (go) to school.'; it.answers = ['goes']; }
+    else if (it.kind === 'truefalse') { it.text = 'Ali is ten.'; it.answer = true; }
     else if ('text' in it) (it as { text: string }).text = 'Something';
   }
   for (const q of d.questions) for (const p of q.parts) if (p.box) p.box = ['a', 'b', 'c', 'd', 'e'];
@@ -223,5 +223,67 @@ describe('distributeMarks & validation', () => {
     doc.questions[0].parts[0].items = [{ ...newItem('mcq'), stem: 'z ___', options: ['a', '', 'c'], answer: 2 } as McqItem];
     const k = answerKey(stripEmpty(doc), 0);
     expect(k[0].lines[0].answer).toBe('b) c');
+  });
+});
+
+describe('editor tree operations and validation', () => {
+  const mk = () => buildExam({ template: 'monthly', grade: 'int1', kind: 'monthly1', total: 50 });
+  it('moveItem moves an item across parts without touching other questions', () => {
+    const d = mk();
+    const it = d.questions[0].parts[0].items[1];
+    const next = moveItem(d, { q: 0, p: 0, i: 1 }, { q: 2, p: 1 });
+    expect(next.questions[0].parts[0].items).toHaveLength(d.questions[0].parts[0].items.length - 1);
+    expect(next.questions[2].parts[1].items[next.questions[2].parts[1].items.length - 1]).toBe(it);
+    expect(next.questions[1]).toBe(d.questions[1]);
+    expect(d.questions[0].parts[0].items[1]).toBe(it); // الأصل لم يتغير
+  });
+  it('movePart moves a part to another question', () => {
+    const d = mk();
+    const part = d.questions[0].parts[1];
+    const next = movePart(d, { q: 0, p: 1 }, 3);
+    expect(next.questions[0].parts).toHaveLength(1);
+    expect(next.questions[3].parts[next.questions[3].parts.length - 1]).toBe(part);
+  });
+  it('parseMarks accepts Arabic digits and decimal separators', () => {
+    expect(parseMarks('١٫٥')).toBe(1.5);
+    expect(parseMarks('2,5')).toBe(2.5);
+    expect(parseMarks('10')).toBe(10);
+    expect(parseMarks('')).toBeNull();
+  });
+  it('true/false starts unanswered and validation asks for the answer', () => {
+    const tf = newItem('truefalse') as TrueFalseItem;
+    expect(tf.answer).toBeNull();
+    const d = buildExam({ template: 'blank', grade: 'int1', kind: 'quiz', total: 10 });
+    d.questions[0].parts[0].items = [{ ...tf, text: 'Ali is ten.' }];
+    const issues = validateExam(d);
+    expect(issues.find((x) => x.itemId === tf.id)?.text).toContain('صح أم خطأ');
+    expect(issues.find((x) => x.itemId === tf.id)?.loc).toEqual({ q: 0, p: 0, i: 0 });
+  });
+  it('presets build parts with instruction, items and marks', () => {
+    const p = partFromPreset(PART_PRESETS.find((x) => x.key === 'reading')!);
+    expect(p.items[0].kind).toBe('passage');
+    expect(p.items.filter((i) => i.kind === 'short')).toHaveLength(4);
+    expect(p.marks).toBe(10);
+  });
+  it('parsePastedPaper reads Q headers, parts and marks', () => {
+    const qs = parsePastedPaper([
+      'Q1/ A) Choose the correct word. (10 Marks)',
+      '1- He ___ a teacher.',
+      'a) is * b) are c) am',
+      '2- They ___ students.',
+      'a) is b) are * c) am',
+      'B) Write True or False. (5 Marks)',
+      '1- Ali lives in Basra. (T)',
+      'Q2/ Correct the verbs between brackets. (10 Marks)',
+      '1- She ___ (go) to school every day.',
+    ].join('\n'))!;
+    expect(qs).toHaveLength(2);
+    expect(qs[0].parts.map((p) => [p.title, p.marks, p.items.length])).toEqual([
+      ['Choose the correct word.', 10, 2], ['Write True or False.', 5, 1],
+    ]);
+    expect(qs[0].parts[0].items[1]).toMatchObject({ kind: 'mcq', answer: 1 });
+    expect(qs[1].parts[0]).toMatchObject({ title: 'Correct the verbs between brackets.', marks: 10 });
+    expect(qs[1].parts[0].items[0].kind).toBe('blank');
+    expect(parsePastedPaper('1- He ___ a teacher.')).toBeNull();
   });
 });

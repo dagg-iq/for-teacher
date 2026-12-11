@@ -11,7 +11,7 @@ import { Pill, Stepper, ToggleRow } from '@/components/kit';
 import { PressScale } from '@/components/motion';
 import { PrintPreview } from '@/components/print-preview';
 import { Button, Chip, Divider, Empty, Field, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
-import { getSettings, setSettings, useDBVersion, useSettings } from '@/data/db';
+import { get, getSettings, setSettings, update, useDBVersion, useSettings } from '@/data/db';
 import { useWide } from '@/lib/hooks';
 import { buildDoc, DOC_LABEL, extrasWithDefaults, type DocKind } from '@/lib/print/docs';
 import { printPaged, sharePdf } from '@/lib/print/output';
@@ -33,7 +33,9 @@ export default function PrintStudio() {
   const prefs = useSettings().prefs;
   const version = useDBVersion();
   const style = useMemo(() => resolveStyle(prefs.print), [prefs.print]);
-  const savedLayout = prefs.printLayouts?.[kind];
+  // ورقة الأسئلة: خيارات الطباعة (النموذج، المفتاح…) لكل ورقة على حدة، وتبدأ من آخر ما استُعمل
+  const layoutKey = kind === 'exam' && id ? `exam:${id}` : kind;
+  const savedLayout = prefs.printLayouts?.[layoutKey] ?? prefs.printLayouts?.[kind];
   const [tab, setTab] = useState<Tab>('preview');
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState<string | undefined>(undefined);
@@ -79,7 +81,7 @@ export default function PrintStudio() {
   const saveLayout = (patch: Partial<PrintLayout>) => {
     if (!layout) return;
     const p = getSettings().prefs;
-    setSettings({ prefs: { ...p, printLayouts: { ...(p.printLayouts ?? {}), [kind]: { ...layout, ...patch } } } });
+    setSettings({ prefs: { ...p, printLayouts: { ...(p.printLayouts ?? {}), [layoutKey]: { ...layout, ...patch }, ...(layoutKey !== kind ? { [kind]: { ...layout, ...patch } } : {}) } } });
   };
   const setExtra = (k: string, v: number | boolean | string) => saveLayout({ extras: { ...extras, [k]: v } });
 
@@ -89,6 +91,7 @@ export default function PrintStudio() {
     try {
       const o = { html: paged.html, frame: frame.current, landscape, paper: style.paper, fileName: doc?.fileName ?? 'نهج' };
       if (what === 'print') await printPaged(o); else await sharePdf(o);
+      if (kind === 'exam' && id && get('exams', id)?.status !== 'printed') update('exams', id, { status: 'printed' } as never);
     } catch (e) {
       toast(e instanceof Error ? e.message : 'تعذّرت الطباعة', { tone: 'bad', icon: 'info' });
     } finally {

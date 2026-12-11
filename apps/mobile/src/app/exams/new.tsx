@@ -1,15 +1,16 @@
 /** ورقة جديدة: الصف ← نوع الامتحان ← الدرجة الكلية ← القالب */
 import {
-  arDigits, buildExam, EXAM_GRADE_EN, EXAM_GRADE_LABEL, EXAM_KIND_LABEL, TEMPLATE_LABEL, TOTAL_PRESETS,
+  arDigits, buildExam, EXAM_GRADE_EN, EXAM_GRADE_LABEL, EXAM_KIND_LABEL, examSummary, TEMPLATE_LABEL, TOTAL_PRESETS,
   type ExamGrade, type ExamKind, type ExamTemplate,
 } from '@nahj/shared';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { Stepper } from '@/components/kit';
+import { MarksInput } from '@/components/exam-items';
 import { Button, Card, Chip, Field, Header, Row, Screen, SectionTitle, T } from '@/components/ui';
 import { insert } from '@/data/db';
 import { allSections, sectionLabel } from '@/data/queries';
+import { useTheme } from '@/lib/theme';
 
 const GRADES: ExamGrade[] = ['int1', 'int2', 'int3'];
 const KINDS: ExamKind[] = ['monthly1', 'monthly2', 'midyear', 'quiz', 'final', 'custom'];
@@ -26,9 +27,14 @@ export default function NewExam() {
   const [total, setTotal] = useState(100);
   const [custom, setCustom] = useState(false);
   const [template, setTemplate] = useState<ExamTemplate>('monthly');
+  // اختيار القالب يدوياً يمنع تغييره تلقائياً عند تغيير نوع الامتحان
+  const [pinned, setPinned] = useState(false);
   const [subject, setSubject] = useState('English');
   const [sections, setSections] = useState<string[]>([]);
   const allSecs = useMemo(() => allSections(), []);
+  const { c } = useTheme();
+  // معاينة توزيع الدرجات للقالب المختار
+  const preview = useMemo(() => examSummary(buildExam({ template, grade, kind, total })), [template, grade, kind, total]);
 
   const create = () => {
     const sectionText = sections.map((s) => sectionLabel(s, true)).join('، ');
@@ -50,7 +56,7 @@ export default function NewExam() {
 
       <SectionTitle title="نوع الامتحان" />
       <Row gap={8} style={{ flexWrap: 'wrap' }}>
-        {KINDS.map((k) => <Chip key={k} label={EXAM_KIND_LABEL[k]} active={kind === k} onPress={() => { setKind(k); setTemplate(k === 'midyear' || k === 'final' ? 'midyear' : k === 'quiz' ? 'quiz' : k === 'custom' ? 'blank' : 'monthly'); }} />)}
+        {KINDS.map((k) => <Chip key={k} label={EXAM_KIND_LABEL[k]} active={kind === k} onPress={() => { setKind(k); if (!pinned) setTemplate(k === 'midyear' || k === 'final' ? 'midyear' : k === 'quiz' ? 'quiz' : k === 'custom' ? 'blank' : 'monthly'); }} />)}
       </Row>
 
       <SectionTitle title="الدرجة الكلية" />
@@ -58,14 +64,17 @@ export default function NewExam() {
         {TOTAL_PRESETS.map((t) => <Chip key={t} label={arDigits(t)} active={!custom && total === t} onPress={() => { setCustom(false); setTotal(t); }} />)}
         <Chip label="أخرى" active={custom} onPress={() => setCustom(true)} />
       </Row>
-      {custom ? <Row style={{ justifyContent: 'space-between' }}><T size={14}>الدرجة الكلية</T><Stepper value={total} onChange={setTotal} min={5} max={200} /></Row> : null}
+      {custom ? <Row style={{ justifyContent: 'space-between' }}><T size={14}>الدرجة الكلية</T><MarksInput value={total} onChange={(v) => setTotal(Math.max(1, v))} max={300} /></Row> : null}
 
       <SectionTitle title="القالب" />
       <View style={{ gap: 8 }}>
         {TEMPLATES.map((t) => (
-          <Card key={t.key} onPress={() => setTemplate(t.key)} style={{ gap: 4, borderWidth: 2, borderColor: template === t.key ? '#0B6E5E' : 'transparent' }}>
+          <Card key={t.key} onPress={() => { setTemplate(t.key); setPinned(true); }} style={{ gap: 4, borderWidth: 2, borderColor: template === t.key ? c.accent : 'transparent' }}>
             <T weight="bold" size={15}>{TEMPLATE_LABEL[t.key]}</T>
             <T dim size={13}>{t.hint}</T>
+            {template === t.key && preview.questions.length ? (
+              <T size={12} color={c.accent} weight="bold">{preview.questions.map((q) => `${q.label}: ${arDigits(q.marks)}`).join('   ·   ')}</T>
+            ) : null}
           </Card>
         ))}
       </View>
