@@ -45,7 +45,7 @@ export default function CloudBackups() {
     setBusy('now');
     try { await uploadCloudBackup(uid); toast('حُفظت نسخة في السحابة', { icon: 'check' }); await load(); } catch (e) { Alert.alert('تعذّر الحفظ', arabicError(e)); } finally { setBusy(null); }
   };
-  const restore = (b: CloudBackup) => Alert.alert('استعادة هذه النسخة؟', `نسخة ${formatDayDate(b.at)} الساعة ${formatTime(b.at)}.\nتُدمج مع بياناتك الحالية: الأحدث من كل سجل يبقى، ولا يُحذف شيء.`, [
+  const restore = (b: CloudBackup) => Alert.alert('استعادة هذه النسخة؟', `نسخة ${formatDayDate(b.at)} الساعة ${formatTime(b.at)}.\nيعود كل ما فيها كما كان، حتى ما حُذف أو عُدّل بعدها. وما أضفته بعدها يبقى.`, [
     { text: 'إلغاء', style: 'cancel' },
     { text: 'استعادة', onPress: async () => {
       setBusy(b.path);

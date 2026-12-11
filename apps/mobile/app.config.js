@@ -23,6 +23,8 @@ module.exports = ({ config }) => {
     config.android = { ...config.android, googleServicesFile: './google-services.json' };
   }
   config.runtimeVersion = RUNTIME_VERSION;
+  // حدّ التخزين على أندرويد: ٥١٢ ميغابايت بدل ٦ (لا يغيّر طبقة JS فلا يلزم رفع RUNTIME_VERSION)
+  config.plugins = [...(config.plugins ?? []), './plugins/with-storage-size'];
   if (projectId) {
     config.extra.eas = { projectId };
     config.updates = {

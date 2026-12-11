@@ -9,6 +9,7 @@ import {
   type Base, type TableName, type TableRow, type TeacherProfile, type TimetableConfig,
 } from '@nahj/shared';
 import { useMemo, useSyncExternalStore } from 'react';
+import { AppState, Platform } from 'react-native';
 import type { PrintLayout, PrintStyle } from '@/lib/print/style';
 
 export interface Settings {
@@ -146,12 +147,50 @@ export function useQuery<T>(fn: () => T, deps: unknown[] = []): T {
 }
 
 // ------------------------------------------------------------------ الحفظ
-const pendingWrites = new Set<TableName>();
+/**
+ * كل جدول مقسّم إلى BUCKETS قطعة (مفتاح لكل قطعة: nahj.b.<جدول>.<رقم>)، وكل قطعة تحمل صفوفها
+ * وأيّها «بحاجة لرفع». التعديل يعيد كتابة قطعه فقط، فلا يكبر مفتاح واحد مع الزمن (أندرويد لا يقرأ
+ * قيمة أكبر من ~٢ ميغابايت)، ولا تُعاد كتابة الجدول كله مع كل نقرة حضور.
+ * الصيغة القديمة (مفتاح لكل جدول) تُرحَّل تلقائياً، ولا يُحذف مفتاحها إلا بعد نجاح كتابة القطع.
+ */
+const BUCKETS = 16;
+const BKEY = (t: string, b: number) => `nahj.b.${t}.${b}`;
+const bucketOf = (id: string) => { let h = 2166136261; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % BUCKETS; };
+
+type Pending = Set<number> | 'all';
+const pendingWrites = new Map<TableName, Pending>();
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 let settingsWrite = false;
+/** جداول تعذّرت قراءتها: لا نكتب فوقها أبداً (كي لا تضيع بياناتها المحفوظة) */
+const lockedTables = new Set<TableName>();
+/** مفاتيح الصيغة القديمة التي تُحذف بعد نجاح الترحيل */
+const legacyToRemove = new Set<string>();
+let blocked = false;
 
-function schedulePersist(t?: TableName) {
-  if (t) pendingWrites.add(t);
+// ── صحة التخزين (يظهر للمدرس شريط تنبيه عند الخطأ)
+export type StorageHealth = { error: null | 'write' | 'read' | 'blocked'; detail?: string };
+let health: StorageHealth = { error: null };
+const healthListeners = new Set<() => void>();
+function setHealth(h: StorageHealth) {
+  if (h.error === health.error && h.detail === health.detail) return;
+  health = h;
+  healthListeners.forEach((l) => l());
+}
+export function useStorageHealth(): StorageHealth {
+  return useSyncExternalStore((cb) => { healthListeners.add(cb); return () => { healthListeners.delete(cb); }; }, () => health, () => health);
+}
+
+function markPending(t: TableName, ids?: Iterable<string>) {
+  const cur = pendingWrites.get(t);
+  if (cur === 'all') return;
+  if (!ids) { pendingWrites.set(t, 'all'); return; }
+  const set = cur ?? new Set<number>();
+  for (const id of ids) set.add(bucketOf(id));
+  pendingWrites.set(t, set);
+}
+
+function schedulePersist(t?: TableName, ids?: Iterable<string>) {
+  if (t) markPending(t, ids);
   if (writeTimer) return;
   writeTimer = setTimeout(() => {
     writeTimer = null;
@@ -161,57 +200,131 @@ function schedulePersist(t?: TableName) {
 
 /** يكتب كل التعديلات المعلقة فوراً */
 export async function flush() {
-  const tables = [...pendingWrites];
+  if (blocked) return;
+  const batch = new Map(pendingWrites);
   pendingWrites.clear();
+  const withSettings = settingsWrite || state.settingsDirty;
   try {
-    await writeTables(tables);
+    await writeTables(batch, withSettings);
+    if (health.error === 'write') setHealth({ error: null });
   } catch (e) {
-    // فشل الحفظ (مساحة ممتلئة…): نعيد الجداول للطابور ونحاول لاحقاً بدل أن تضيع التعديلات
-    for (const t of tables) pendingWrites.add(t);
-    settingsWrite = true;
-    setTimeout(() => schedulePersist(), 3000);
+    // فشل الحفظ (مساحة ممتلئة…): نعيد القطع للطابور ونحاول لاحقاً، وننبّه المدرس
+    for (const [t, p] of batch) { if (p === 'all') markPending(t); else for (const b of p) markBucket(t, b); }
+    if (withSettings) settingsWrite = true;
+    setHealth({ error: 'write', detail: e instanceof Error ? e.message : String(e) });
+    setTimeout(() => schedulePersist(), 5000);
     throw e;
   }
 }
+function markBucket(t: TableName, b: number) {
+  const cur = pendingWrites.get(t);
+  if (cur === 'all') return;
+  const set = cur ?? new Set<number>();
+  set.add(b);
+  pendingWrites.set(t, set);
+}
 
-async function writeTables(tables: TableName[]) {
-  const pairs: [string, string][] = tables.map((t) => [KEY(t), JSON.stringify([...state.tables[t].values()])]);
-  pairs.push([DIRTY_KEY, JSON.stringify(Object.fromEntries(SYNC_TABLES.map((t) => [t, [...state.dirty[t]]])) )]);
-  if (settingsWrite || state.settingsDirty) {
+async function writeTables(batch: Map<TableName, Pending>, withSettings: boolean) {
+  const pairs: [string, string][] = [];
+  for (const [t, p] of batch) {
+    if (lockedTables.has(t)) continue;
+    const want = p === 'all' ? null : p;
+    const buckets: { rows: Base[]; dirty: string[] }[] = Array.from({ length: BUCKETS }, () => ({ rows: [], dirty: [] }));
+    const dirty = state.dirty[t];
+    for (const r of (state.tables[t] as Map<string, Base>).values()) {
+      const b = bucketOf(r.id);
+      if (want && !want.has(b)) continue;
+      buckets[b].rows.push(r);
+      if (dirty.has(r.id)) buckets[b].dirty.push(r.id);
+    }
+    buckets.forEach((v, b) => { if (!want || want.has(b)) pairs.push([BKEY(t, b), JSON.stringify(v)]); });
+  }
+  if (withSettings) {
     settingsWrite = false;
     pairs.push([SETTINGS_KEY, JSON.stringify({ ...state.settings, _dirty: state.settingsDirty })]);
   }
-  await AsyncStorage.multiSet(pairs);
+  if (pairs.length) await AsyncStorage.multiSet(pairs);
+  // الترحيل: لا يُحذف المفتاح القديم إلا بعد أن كُتبت كل قطع جدوله
+  if (legacyToRemove.size) {
+    const done = [...legacyToRemove].filter((k) => {
+      const t = k === DIRTY_KEY ? null : (k.slice('nahj.t.'.length) as TableName);
+      return t ? batch.get(t) === 'all' && !lockedTables.has(t) : SYNC_TABLES.every((x) => !legacyToRemove.has(KEY(x)) || batch.get(x) === 'all');
+    });
+    if (done.length) {
+      await AsyncStorage.multiRemove(done).catch(() => {});
+      done.forEach((k) => legacyToRemove.delete(k));
+    }
+  }
+}
+
+/** قراءة مفتاح واحد بأمان: خطأ مفتاح لا يُسقط البقية */
+async function readKey(k: string): Promise<{ ok: true; v: string | null } | { ok: false; err: string }> {
+  try { return { ok: true, v: await AsyncStorage.getItem(k) }; } catch (e) { return { ok: false, err: e instanceof Error ? e.message : String(e) }; }
+}
+
+/** نسخة خام من قيمة تالفة قبل أي كتابة (للاستعادة اليدوية) */
+async function keepCorrupt(k: string, raw: string) {
+  await AsyncStorage.setItem(`nahj.corrupt.${k}.${Date.now()}`, raw).catch(() => {});
 }
 
 /** يحمّل البيانات من الهاتف (مرة واحدة عند فتح التطبيق) */
 export async function loadDB() {
   if (state.ready) return;
   try {
-    const keys = [...SYNC_TABLES.map(KEY), DIRTY_KEY, SETTINGS_KEY, LOCAL_KEY];
-    const got = new Map(await AsyncStorage.multiGet(keys));
-    const loc = got.get(LOCAL_KEY);
-    if (loc) { try { local = { ...JSON.parse(loc), ...local }; } catch { /* */ } }
+    let keys: readonly string[] | null = null;
+    for (let i = 0; i < 3 && !keys; i++) keys = await AsyncStorage.getAllKeys().catch(() => null);
+    if (!keys) {
+      // لا نستطيع حتى سرد المفاتيح: نوقف كل كتابة كي لا نمسح بيانات لم نقرأها
+      blocked = true;
+      setHealth({ error: 'blocked', detail: 'getAllKeys' });
+      return;
+    }
+    const keySet = new Set(keys);
+    const loc = await readKey(LOCAL_KEY);
+    if (loc.ok && loc.v) { try { local = { ...JSON.parse(loc.v), ...local }; } catch { /* */ } }
+    // ملاحظة «بحاجة لرفع» بالصيغة القديمة
+    let legacyDirty: Record<string, string[]> = {};
+    if (keySet.has(DIRTY_KEY)) {
+      const d = await readKey(DIRTY_KEY);
+      if (d.ok && d.v) { try { legacyDirty = JSON.parse(d.v) as Record<string, string[]>; } catch { /* */ } }
+    }
+    let readErrors = 0;
     for (const t of SYNC_TABLES) {
-      const raw = got.get(KEY(t));
-      if (!raw) continue;
-      try {
-        const rows = JSON.parse(raw) as Base[];
-        const m = state.tables[t] as Map<string, Base>;
-        for (const r of rows) if (r && r.id) m.set(r.id, r);
-      } catch { /* جدول تالف: نتجاهله بدل أن يتوقف التطبيق */ }
+      const m = state.tables[t] as Map<string, Base>;
+      const dirty = state.dirty[t];
+      // الصيغة الجديدة: قطع
+      const bkeys = Array.from({ length: BUCKETS }, (_, b) => BKEY(t, b)).filter((k) => keySet.has(k));
+      const got = await Promise.all(bkeys.map(async (k) => [k, await readKey(k)] as const));
+      for (const [k, r] of got) {
+        if (!r.ok) { lockedTables.add(t); readErrors++; continue; }
+        if (!r.v) continue;
+        try {
+          const obj = JSON.parse(r.v) as { rows: Base[]; dirty?: string[] };
+          for (const row of obj.rows ?? []) if (row && row.id) m.set(row.id, row);
+          for (const id of obj.dirty ?? []) dirty.add(id);
+        } catch { await keepCorrupt(k, r.v); readErrors++; }
+      }
+      // الصيغة القديمة: مفتاح واحد للجدول ← يُرحَّل
+      if (keySet.has(KEY(t))) {
+        const r = await readKey(KEY(t));
+        if (!r.ok) { lockedTables.add(t); readErrors++; continue; }
+        if (r.v) {
+          try {
+            const rows = JSON.parse(r.v) as Base[];
+            for (const row of rows) if (row && row.id && !m.has(row.id)) m.set(row.id, row);
+            for (const id of legacyDirty[t] ?? []) dirty.add(id);
+            markPending(t);
+            legacyToRemove.add(KEY(t));
+          } catch { await keepCorrupt(KEY(t), r.v); readErrors++; markPending(t); legacyToRemove.add(KEY(t)); }
+        } else legacyToRemove.add(KEY(t));
+      }
     }
-    const d = got.get(DIRTY_KEY);
-    if (d) {
+    if (keySet.has(DIRTY_KEY)) legacyToRemove.add(DIRTY_KEY);
+    if (readErrors) setHealth({ error: 'read', detail: `${readErrors}` });
+    const s = await readKey(SETTINGS_KEY);
+    if (s.ok && s.v) {
       try {
-        const obj = JSON.parse(d) as Record<string, string[]>;
-        for (const t of SYNC_TABLES) state.dirty[t] = new Set(obj[t] ?? []);
-      } catch { /* */ }
-    }
-    const s = got.get(SETTINGS_KEY);
-    if (s) {
-      try {
-        const obj = JSON.parse(s) as Settings & { _dirty?: boolean };
+        const obj = JSON.parse(s.v) as Settings & { _dirty?: boolean };
         state.settings = {
           profile: obj.profile ?? null,
           timetable: obj.timetable ?? null,
@@ -219,12 +332,35 @@ export async function loadDB() {
           updated_at: obj.updated_at ?? new Date(0).toISOString(),
         };
         state.settingsDirty = !!obj._dirty;
-      } catch { /* */ }
+      } catch { await keepCorrupt(SETTINGS_KEY, s.v); }
     }
+    purgeOldTombstones();
+    if (pendingWrites.size) schedulePersist();
   } finally {
     state.ready = true;
     emit();
   }
+}
+
+/** السجلات المحذوفة منذ أكثر من ٣٠ يوماً وقد رُفعت: تُنظَّف كي لا يكبر التخزين بلا حد */
+function purgeOldTombstones() {
+  const limit = Date.now() - 30 * 86400000;
+  for (const t of SYNC_TABLES) {
+    if (lockedTables.has(t)) continue;
+    const m = state.tables[t] as Map<string, Base>;
+    const gone: string[] = [];
+    for (const r of m.values()) if (r.deleted && !state.dirty[t].has(r.id) && Date.parse(r.updated_at) < limit) gone.push(r.id);
+    if (!gone.length) continue;
+    for (const id of gone) m.delete(id);
+    markPending(t, gone);
+  }
+}
+
+// حفظ فوري عند خروج التطبيق للخلفية (لا ننتظر المؤقت)
+if (Platform.OS !== 'web') {
+  AppState.addEventListener('change', (a) => { if (a !== 'active' && pendingWrites.size) flush().catch(() => {}); });
+} else if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => { if (pendingWrites.size) flush().catch(() => {}); });
 }
 
 export const isReady = () => state.ready;
@@ -262,7 +398,7 @@ type NewRow<K extends TableName> = Omit<TableRow[K], 'id' | 'created_at' | 'upda
 function touch(t: TableName, row: Base) {
   (state.tables[t] as Map<string, Base>).set(row.id, row);
   state.dirty[t].add(row.id);
-  schedulePersist(t);
+  schedulePersist(t, [row.id]);
 }
 
 function changed() {
@@ -421,21 +557,23 @@ export const syncState = {
       const cur = state.tables[t].get(r.id);
       if (cur && cur.updated_at === r.updated_at) state.dirty[t].delete(r.id);
     }
-    schedulePersist();
+    schedulePersist(t, sent.map((r) => r.id));
   },
   /** يدمج سجلات من الخادم (آخر تعديل يفوز). يُرجع عدد ما تغيّر */
   applyRemote<K extends TableName>(t: K, rows: TableRow[K][]): number {
     let n = 0;
     const m = state.tables[t];
+    const ids: string[] = [];
     for (const r of rows) {
       const cur = m.get(r.id);
       if (!cur || Date.parse(r.updated_at) > Date.parse(cur.updated_at)) {
         m.set(r.id, r);
         state.dirty[t].delete(r.id);
+        ids.push(r.id);
         n++;
       }
     }
-    if (n) { schedulePersist(t); emit(); }
+    if (n) { schedulePersist(t, ids); emit(); }
     return n;
   },
   settingsDirty: () => state.settingsDirty,
@@ -458,7 +596,7 @@ export const syncState = {
   },
   /** يعلّم كل البيانات «بحاجة لرفع» (أول دخول بحساب جديد) */
   markAllDirty() {
-    for (const t of SYNC_TABLES) for (const id of state.tables[t].keys()) state.dirty[t].add(id);
+    for (const t of SYNC_TABLES) { for (const id of state.tables[t].keys()) state.dirty[t].add(id); markPending(t); }
     state.settingsDirty = true;
     settingsWrite = true;
     schedulePersist();
@@ -468,8 +606,16 @@ export const syncState = {
   },
 };
 
+/** قبل المسح: توقف أي مزامنة جارية (تسجّلها sync.ts) كي لا تكتب في البيانات الممسوحة */
+const beforeWipe = new Set<() => Promise<void> | void>();
+export function onBeforeWipe(fn: () => Promise<void> | void) {
+  beforeWipe.add(fn);
+  return () => { beforeWipe.delete(fn); };
+}
+
 /** يمسح كل البيانات من الهاتف (تسجيل الخروج مع الحذف) */
 export async function wipeLocal() {
+  await Promise.all([...beforeWipe].map((f) => Promise.resolve(f()).catch(() => {})));
   state.tables = emptyTables();
   for (const t of SYNC_TABLES) state.dirty[t] = new Set();
   state.settings = { profile: null, timetable: null, prefs: DEFAULT_PREFS, updated_at: new Date(0).toISOString() };
@@ -477,7 +623,10 @@ export async function wipeLocal() {
   // لقطة الويدجت ومؤشرات المزامنة أيضاً: بعد المسح يُسحب كل شيء من الخادم من جديد عند الدخول
   const keys = await AsyncStorage.getAllKeys().catch(() => [] as readonly string[]);
   const syncKeys = keys.filter((k) => k.startsWith('nahj.sync.'));
-  await AsyncStorage.multiRemove([...SYNC_TABLES.map(KEY), DIRTY_KEY, SETTINGS_KEY, 'nahj.widget.snapshot', ...syncKeys]);
+  const bucketKeys = keys.filter((k) => k.startsWith('nahj.b.'));
+  pendingWrites.clear();
+  legacyToRemove.clear();
+  await AsyncStorage.multiRemove([...SYNC_TABLES.map(KEY), DIRTY_KEY, SETTINGS_KEY, 'nahj.widget.snapshot', ...syncKeys, ...bucketKeys]);
   emit();
 }
 
@@ -490,33 +639,46 @@ export interface Backup {
   tables: { [K in TableName]?: TableRow[K][] };
 }
 
-export function exportBackup(): Backup {
+/** includeDeleted: مع علامات الحذف (لحفظ تغييرات حساب لم تُرفع بعد، كي لا يعود المحذوف) */
+export function exportBackup(includeDeleted = false): Backup {
   return {
     app: 'nahj',
     version: 1,
     exported_at: nowIso(),
     settings: state.settings,
-    tables: Object.fromEntries(SYNC_TABLES.map((t) => [t, all(t)])) as Backup['tables'],
+    tables: Object.fromEntries(SYNC_TABLES.map((t) => [t, all(t, includeDeleted)])) as Backup['tables'],
   };
 }
 
-/** يستورد نسخة احتياطية (يدمجها مع الموجود: الأحدث يفوز) */
-export function importBackup(b: Backup): number {
+/**
+ * يستورد نسخة احتياطية.
+ *  - merge (داخلي): الأحدث من كل سجل يفوز.
+ *  - restore (يختاره المدرس): كل سجل في النسخة يعود كما كان فيها — حتى المحذوف بعدها أو المعدَّل خطأً —
+ *    ويُختم بوقت الآن كي يغلب علامة الحذف عند المزامنة. ما أُضيف بعد النسخة يبقى كما هو.
+ */
+export function importBackup(b: Backup, mode: 'merge' | 'restore' = 'merge'): number {
   if (!b || b.app !== 'nahj' || !b.tables) throw new Error('هذا الملف ليس نسخة احتياطية من نَهج');
   let n = 0;
+  const ts = nowIso();
   for (const t of SYNC_TABLES) {
     const rows = (b.tables[t] ?? []) as Base[];
     const m = state.tables[t] as Map<string, Base>;
     for (const r of rows) {
       if (!r?.id) continue;
       const cur = m.get(r.id);
-      if (!cur || Date.parse(r.updated_at) >= Date.parse(cur.updated_at)) {
+      if (mode === 'restore') {
+        if (r.deleted) continue;
+        if (cur && !cur.deleted && JSON.stringify({ ...cur, updated_at: '' }) === JSON.stringify({ ...r, updated_at: '' })) continue;
+        m.set(r.id, { ...r, updated_at: ts });
+        state.dirty[t].add(r.id);
+        n++;
+      } else if (!cur || Date.parse(r.updated_at) >= Date.parse(cur.updated_at)) {
         m.set(r.id, r);
         state.dirty[t].add(r.id);
         n++;
       }
     }
-    pendingWrites.add(t);
+    markPending(t);
   }
   if (b.settings && (!state.settings.profile || Date.parse(b.settings.updated_at) > Date.parse(state.settings.updated_at))) {
     state.settings = { ...b.settings, prefs: { ...DEFAULT_PREFS, ...(b.settings.prefs ?? {}) }, updated_at: nowIso() };

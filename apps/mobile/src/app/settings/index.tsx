@@ -41,9 +41,9 @@ export default function Settings() {
       const a = res.assets[0];
       const text = Platform.OS === 'web' && a.file ? await a.file.text() : await new File(a.uri).text();
       const b = JSON.parse(text) as Backup;
-      Alert.alert('استعادة النسخة؟', 'تُدمج النسخة مع بياناتك الحالية: الأحدث من كل سجل يبقى، ولا يُحذف شيء.', [
+      Alert.alert('استعادة النسخة؟', 'يعود كل ما في النسخة كما كان يوم حفظها، حتى ما حُذف أو عُدّل بعدها. وما أضفته بعد النسخة يبقى كما هو.', [
         { text: 'إلغاء', style: 'cancel' },
-        { text: 'استعادة', onPress: () => { try { const n = importBackup(b); toast(`استُعيدت النسخة (${n} سجل)`, { icon: 'check' }); } catch (e) { Alert.alert('تعذّرت الاستعادة', e instanceof Error ? e.message : 'الملف غير صالح'); } } },
+        { text: 'استعادة', onPress: () => { try { const n = importBackup(b, 'restore'); toast(n ? `استُعيدت النسخة (${n} سجل)` : 'بياناتك مطابقة للنسخة أصلاً', { icon: 'check' }); } catch (e) { Alert.alert('تعذّرت الاستعادة', e instanceof Error ? e.message : 'الملف غير صالح'); } } },
       ]);
     } catch (e) {
       Alert.alert('تعذّرت الاستعادة', e instanceof Error ? e.message : 'الملف غير صالح');

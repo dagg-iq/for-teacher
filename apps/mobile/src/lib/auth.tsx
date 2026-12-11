@@ -68,7 +68,7 @@ async function claimLocalData(userId: string) {
   if (owner === userId) return;
   if (owner && owner !== userId) {
     if (syncState.pendingCount() > 0) {
-      await AsyncStorage.setItem(PARKED(owner), JSON.stringify(exportBackup())).catch(() => {});
+      await AsyncStorage.setItem(PARKED(owner), JSON.stringify(exportBackup(true))).catch(() => {});
     }
     await wipeLocal();
   } else {
