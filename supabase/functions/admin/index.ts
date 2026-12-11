@@ -11,6 +11,10 @@ type Args = Record<string, unknown>;
 type Status = 'pending' | 'approved' | 'suspended' | 'rejected';
 const STATUSES: Status[] = ['pending', 'approved', 'suspended', 'rejected'];
 const FOREVER = '876000h';
+/** عمليات خطرة أو لا رجعة فيها: للمدير الرئيسي (ADMIN_EMAILS في إعدادات النشر) فقط */
+const PRIMARY_ONLY = new Set(['set_password', 'set_email', 'delete', 'create', 'add_admin', 'remove_admin', 'approve_all']);
+/** عمليات قراءة لا تُسجَّل */
+const READ_ONLY = new Set(['me', 'overview', 'teachers', 'teacher', 'announcements', 'admins', 'audit', 'config']);
 /** الحساب محظور حالياً؟ (banned_until موجود في الاستجابة وإن لم يكن في نوع User) */
 const isBanned = (u: User) => { const b = (u as User & { banned_until?: string | null }).banned_until; return !!b && Date.parse(b) > Date.now(); };
 
@@ -179,10 +183,20 @@ Deno.serve(handler(async (req) => {
 
   const args = (await req.json().catch(() => ({}))) as Args;
   const action = String(args.action ?? '');
+  const primary = envAdmins().includes(me.email);
+  if (PRIMARY_ONLY.has(action) && !primary) throw new HttpError(403, 'هذه العملية للمدير الرئيسي فقط');
+  if (!READ_ONLY.has(action)) {
+    const { password: _pw, action: _a, ...rest } = args;
+    await db.from('admin_audit').insert({
+      admin_email: me.email, action,
+      target: typeof args.id === 'string' ? args.id : typeof args.email === 'string' ? args.email : null,
+      details: Object.keys(rest).length ? rest : null,
+    }).then(({ error }) => { if (error) console.error('admin_audit', error.message); });
+  }
 
   switch (action) {
     case 'me':
-      return json({ email: me.email, name: me.name ?? null, picture: me.picture ?? null, primary: envAdmins().includes(me.email) });
+      return json({ email: me.email, name: me.name ?? null, picture: me.picture ?? null, primary });
 
     case 'overview': {
       const list = await teachers(db);
@@ -360,6 +374,8 @@ Deno.serve(handler(async (req) => {
 
     case 'config': {
       if (typeof args.require_approval === 'boolean') {
+        if (!primary) throw new HttpError(403, 'هذه العملية للمدير الرئيسي فقط');
+        await db.from('admin_audit').insert({ admin_email: me.email, action: 'config', details: { require_approval: args.require_approval } });
         const { error } = await db.from('app_config').upsert({ key: 'require_approval', value: args.require_approval, updated_at: new Date().toISOString() });
         if (error) throw error;
       }
@@ -369,6 +385,12 @@ Deno.serve(handler(async (req) => {
 
     case 'admins':
       return json({ admins: await adminList(db) });
+
+    case 'audit': {
+      const { data, error } = await db.from('admin_audit').select('*').order('at', { ascending: false }).limit(200);
+      if (error) throw error;
+      return json({ audit: data ?? [] });
+    }
 
     case 'add_admin': {
       const email = emailArg(args.email);

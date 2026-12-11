@@ -3,11 +3,11 @@
 // للحسابات المفعّلة فقط؛ المفتاح GEMINI_API_KEY يبقى في الخادم، والنموذج من GEMINI_MODEL.
 //   POST { action: 'passage'|'grammar'|'vocab'|'writing'|'reading'|'proofread', grade, kinds?, count?, text?, topic? }
 import { HttpError, handler, json } from '../_shared/cors.ts';
+import { takeQuota } from '../_shared/quota.ts';
 import { admin, requireUser } from '../_shared/supabase.ts';
 
 const DAILY = Number(Deno.env.get('EXAM_ASSIST_DAILY') || 80);
 const approved = new Map<string, number>();
-const used = new Map<string, { day: string; n: number }>();
 
 const GRADE: Record<string, string> = {
   int1: 'First Intermediate (Iraqi grade 7, age ~12, CEFR A1-A2)',
@@ -105,15 +105,11 @@ Deno.serve(handler(async (req) => {
   const user = await requireUser(req);
   if ((approved.get(user.id) ?? 0) < Date.now()) {
     const { data } = await admin().from('teacher_accounts').select('status').eq('id', user.id).maybeSingle();
-    if (data && data.status !== 'approved') throw new HttpError(403, 'not-approved');
+    if (data?.status !== 'approved') throw new HttpError(403, 'not-approved');
     approved.set(user.id, Date.now() + 10 * 60 * 1000);
   }
-  const day = new Date().toISOString().slice(0, 10);
-  const u = used.get(user.id);
-  const n = u?.day === day ? u.n : 0;
-  if (n >= DAILY) throw new HttpError(429, 'daily');
   // يُحتسب الطلب قبل التنفيذ (الطلبات المتوازية والفاشلة أيضاً) — حماية من الاستنزاف
-  used.set(user.id, { day, n: n + 1 });
+  const left = await takeQuota(user.id, 'exam-assist', DAILY);
 
   const b = await req.json().catch(() => null) as Record<string, unknown> | null;
   if (!b || typeof b !== 'object') throw new HttpError(400, 'طلب غير صالح');
@@ -131,5 +127,5 @@ ${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}`;
   } else {
     result = await callGemini(key, itemsPrompt(b), 0.7);
   }
-  return json({ result, left: DAILY - n - 1 });
+  return json({ result, left });
 }));
