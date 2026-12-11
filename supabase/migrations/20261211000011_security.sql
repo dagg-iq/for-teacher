@@ -6,7 +6,7 @@ create or replace function public.on_auth_user_created() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
   need boolean := coalesce((select (value)::text::boolean from public.app_config where key = 'require_approval'), true);
-  is_admin boolean := coalesce(new.raw_app_meta_data->>'provider', '') = 'google'
+  is_admin boolean := coalesce(to_jsonb(new)->'raw_app_meta_data'->>'provider', '') = 'google'
     and exists (select 1 from public.admin_emails where email = lower(new.email));
 begin
   insert into public.teacher_accounts (id, email, status, decided_at)

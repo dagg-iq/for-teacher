@@ -30,7 +30,12 @@ const ok = (cond, msg) => { console.log(cond ? '✓' : '✗', msg); if (!cond) f
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar-IQ' })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const db = (t) => page.evaluate((t) => JSON.parse(localStorage.getItem(`nahj.t.${t}`) || '[]').filter((r) => !r.deleted), t);
+  // التخزين مقسّم: nahj.b.<جدول>.<0..15> = { rows, dirty }
+  const db = (t) => page.evaluate((t) => {
+    const out = [];
+    for (let b = 0; b < 16; b++) out.push(...(JSON.parse(localStorage.getItem(`nahj.b.${t}.${b}`) || 'null')?.rows ?? []));
+    return out.filter((r) => !r.deleted);
+  }, t);
   const wait = (ms = 400) => page.waitForTimeout(ms);
   const click = async (text, exact = true) => { await page.getByText(text, { exact }).first().click(); await wait(); };
 
@@ -150,10 +155,15 @@ const ok = (cond, msg) => { console.log(cond ? '✓' : '✗', msg); if (!cond) f
     const ahmad = byName['أحمد علي حسين'];
     await page.evaluate(({ ahmad, book, book2 }) => {
       const now = new Date().toISOString();
-      const gs = JSON.parse(localStorage.getItem('nahj.t.grades') || '[]').filter((g) => !(g.student_id === ahmad && (g.gradebook_id === book.id || g.gradebook_id === book2.id)));
+      const bucketOf = (id) => { let h = 2166136261; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % 16; };
+      const all = [];
+      for (let b = 0; b < 16; b++) all.push(...(JSON.parse(localStorage.getItem(`nahj.b.grades.${b}`) || 'null')?.rows ?? []));
+      const gs = all.filter((g) => !(g.student_id === ahmad && (g.gradebook_id === book.id || g.gradebook_id === book2.id)));
       const put = (b, vals) => b.columns.filter((c) => c.kind === 'input').forEach((c, i) => gs.push({ id: `${b.id}|${ahmad}|${c.id}`, gradebook_id: b.id, student_id: ahmad, column_id: c.id, value: vals[i], mark: null, created_at: now, updated_at: now }));
       put(book, [30, 5, 13]); put(book2, [30, 5, 12]);
-      localStorage.setItem('nahj.t.grades', JSON.stringify(gs));
+      const parts = Array.from({ length: 16 }, () => ({ rows: [], dirty: [] }));
+      for (const g of gs) parts[bucketOf(g.id)].rows.push(g);
+      parts.forEach((p, b) => localStorage.setItem(`nahj.b.grades.${b}`, JSON.stringify(p)));
     }, { ahmad, book, book2 });
     await page.goto(base + `/book/${term1.id}`, { waitUntil: 'networkidle' });
     await wait(1200);
