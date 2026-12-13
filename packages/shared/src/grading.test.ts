@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildSheet, buildYearSet, cloneBookSet, cloneColumns, columnStats, COMPONENT_PRESETS, gradeId, monthBook, TEMPLATES, verdictFor,
+  buildSheet, buildYearSet, secondRoundBook, cloneBookSet, cloneColumns, columnStats, COMPONENT_PRESETS, gradeId, monthBook, TEMPLATES, verdictFor,
   type BookSpec, type SheetRow,
 } from './grading';
 import type { Grade, Student } from './types';
@@ -21,7 +21,7 @@ function computeSet(specs: BookSpec[], students: Student[], grades: Grade[]) {
     const rows = buildSheet(b, students, grades, (col) => {
       const src = col.source!;
       const srcRows = sheet(src.book_id);
-      return new Map(srcRows.map((r) => [r.student.id, r.values[src.column_id]]));
+      return new Map(srcRows.map((r) => [r.student.id, r.exempt[src.column_id] ? 'exempt' as const : r.values[src.column_id]]));
     });
     sheets.set(id, rows);
     return rows;
@@ -191,5 +191,96 @@ describe('stats', () => {
     const s = columnStats([], 100, { pass: 50 });
     expect(s.avg).toBeNull();
     expect(s.passRate).toBeNull();
+  });
+});
+
+describe('exempt (معفى) leaves the calculation and its weight is redistributed', () => {
+  it('written 60/70 with oral exempt gives 85.71 of 100, not 60', () => {
+    const b = monthBook([{ name: 'التحريري', max: 70 }, { name: 'الشفهي', max: 30 }]);
+    const [w, o] = b.columns;
+    const rows = buildSheet({ id: 'b', ...b }, [st('a', 'أ')], [g('b', 'a', w.id, 60), g('b', 'a', o.id, null, 'exempt')]);
+    expect(rows[0].values[b.total.id]).toBeCloseTo(85.714, 2);
+    expect(rows[0].verdict?.pass).toBe(true);
+    expect(rows[0].exempt[o.id]).toBe(true);
+  });
+
+  it('absent still counts as zero', () => {
+    const b = monthBook([{ name: 'التحريري', max: 70 }, { name: 'الشفهي', max: 30 }]);
+    const [w, o] = b.columns;
+    const rows = buildSheet({ id: 'b', ...b }, [st('a', 'أ')], [g('b', 'a', w.id, 60), g('b', 'a', o.id, null, 'absent')]);
+    expect(rows[0].values[b.total.id]).toBe(60);
+  });
+
+  it('an exempt month: the term effort is the other month, the whole year still computes', () => {
+    const specs = buildYearSet({ components: [{ name: 'الدرجة', max: 100 }] });
+    const by = (t: string) => specs.find((s) => s.title === t)!;
+    const one = (t: string, v: number | null, mark?: Grade['mark']) => g(by(t).id, 'x', by(t).columns[0].id, v, mark);
+    const grades = [
+      one('الشهر الأول — الفصل الأول', null, 'exempt'),
+      one('الشهر الثاني — الفصل الأول', 70),
+      one('نصف السنة', 60),
+      one('الشهر الأول — الفصل الثاني', 80),
+      one('الشهر الثاني — الفصل الثاني', 90),
+    ];
+    const sheets = computeSet(specs, [st('x', 'أحمد')], grades);
+    const val = (t: string) => { const b = by(t); return sheets.get(b.id)![0].values[b.result.column_id!]; };
+    expect(val('سعي الفصل الأول')).toBe(70);
+    expect(val('سعي الفصل الثاني')).toBe(85);
+    expect(val('السعي السنوي')).toBe(72); // (70 + 60 + 85) / 3 = 71.67
+  });
+
+  it('a whole exempt term propagates; the annual uses the rest', () => {
+    const specs = buildYearSet({ components: [{ name: 'الدرجة', max: 100 }] });
+    const by = (t: string) => specs.find((s) => s.title === t)!;
+    const one = (t: string, v: number | null, mark?: Grade['mark']) => g(by(t).id, 'x', by(t).columns[0].id, v, mark);
+    const grades = [
+      one('الشهر الأول — الفصل الأول', null, 'exempt'),
+      one('الشهر الثاني — الفصل الأول', null, 'exempt'),
+      one('نصف السنة', 60),
+      one('الشهر الأول — الفصل الثاني', 80),
+      one('الشهر الثاني — الفصل الثاني', 90),
+    ];
+    const sheets = computeSet(specs, [st('x', 'أحمد')], grades);
+    const t1 = by('سعي الفصل الأول');
+    expect(sheets.get(t1.id)![0].exempt[t1.result.column_id!]).toBe(true);
+    const an = by('السعي السنوي');
+    expect(sheets.get(an.id)![0].values[an.result.column_id!]).toBe(73); // (60 + 85) / 2 = 72.5
+  });
+
+  it('a missing (not exempt) month still leaves the term empty', () => {
+    const specs = buildYearSet({ components: [{ name: 'الدرجة', max: 100 }] });
+    const by = (t: string) => specs.find((s) => s.title === t)!;
+    const sheets = computeSet(specs, [st('x', 'أحمد')], [g(by('الشهر الثاني — الفصل الأول').id, 'x', by('الشهر الثاني — الفصل الأول').columns[0].id, 70)]);
+    const t1 = by('سعي الفصل الأول');
+    expect(sheets.get(t1.id)![0].values[t1.result.column_id!]).toBeNull();
+  });
+});
+
+describe('second round (الدور الثاني)', () => {
+  it('keeps the result of those who passed and recomputes the failing from annual + second exam', () => {
+    const specs = buildYearSet({ components: [{ name: 'الدرجة', max: 100 }], withFinal: true });
+    const annual = specs.find((b) => b.role === 'annual')!;
+    const final = specs.find((b) => b.role === 'final')!;
+    const sr = secondRoundBook(
+      { id: annual.id, column: annual.columns.find((c) => c.id === annual.result.column_id)! },
+      { id: final.id, column: final.columns.find((c) => c.id === final.result.column_id)! },
+    );
+    const book: BookSpec = { id: 'sr', title: 'الدور الثاني', role: 'final', ord: 99, ...sr };
+    const all = [...specs, book];
+    const one = (b: BookSpec, s: string, v: number) => g(b.id, s, b.columns.find((c) => c.kind === 'input')!.id, v);
+    const months = specs.filter((b) => b.role === 'month' || b.role === 'mid');
+    const grades = [
+      ...months.map((b) => one(b, 'p', 80)), one(final, 'p', 70), // ناجح: (80 + 70) / 2 = 75
+      ...months.map((b) => one(b, 'f', 40)), one(final, 'f', 30), // راسب: (40 + 30) / 2 = 35
+      ...months.map((b) => one(b, 'w', 40)), one(final, 'w', 20), // راسب بلا دور ثانٍ بعد
+      one(book, 'f', 70), // الدور الثاني: (40 + 70) / 2 = 55
+    ];
+    const sheets = computeSet(all, [st('p', 'أ'), st('f', 'ب'), st('w', 'ج')], grades);
+    const rows = sheets.get('sr')!;
+    const res = (id: string) => rows.find((r) => r.student.id === id)!;
+    expect(res('p').values[sr.result.column_id!]).toBe(75);
+    expect(res('f').values[sr.result.column_id!]).toBe(55);
+    expect(res('f').verdict?.pass).toBe(true);
+    expect(res('w').values[sr.result.column_id!]).toBeNull();
   });
 });

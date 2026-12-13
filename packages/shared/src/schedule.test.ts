@@ -66,6 +66,8 @@ describe('timetable', () => {
     expect(isoDay(new Date(2026, 0, 5))).toBe('2026-01-05');
     expect(schoolYear(new Date(2026, 10, 1))).toBe('2026-2027');
     expect(schoolYear(new Date(2027, 2, 1))).toBe('2026-2027');
+    expect(schoolYear(new Date(2026, 7, 25))).toBe('2026-2027');
+    expect(schoolYear(new Date(2026, 6, 31))).toBe('2025-2026');
   });
 });
 

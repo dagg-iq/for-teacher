@@ -62,7 +62,7 @@ export default function Classes() {
                     <SectionMark letter={s.name} hue={hue(k.hue)} size={34} />
                     <View>
                       <T weight="bold" size={14}>شعبة {s.name}</T>
-                      <T dim size={12}>{n ? `${arDigits(n)} طالب` : 'بلا طلاب'}</T>
+                      <T dim size={12}>{n ? countStudents(n) : 'بلا طلاب'}</T>
                     </View>
                   </PressScale>
                 ))}

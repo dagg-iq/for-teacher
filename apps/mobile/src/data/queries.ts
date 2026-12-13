@@ -3,7 +3,7 @@ import {
   buildSheet, columnStats, compareArabic, gradeId, isoDay,
   type Attendance, type Gradebook, type GradeColumn, type SchoolClass, type Section, type SheetRow, type Student,
 } from '@nahj/shared';
-import { all, get, getSettings, onAnyChange, where } from './db';
+import { all, get, getSettings, onAnyChange, setPrefs, where } from './db';
 
 export function classesSorted(): SchoolClass[] {
   return all('classes').sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
@@ -27,8 +27,28 @@ export function allSections(): Section[] {
  *  - أبجدي: حسب الاسم (الطالب الجديد يأخذ مكانه الأبجدي).
  *  - حسب التسلسل: حسب ترتيب الإضافة أو الترتيب اليدوي (الطالب الجديد يأتي آخراً).
  */
+/** ترتيب شعبة: إعدادها الخاص، وإلا الإعداد العام */
+export function orderOf(sectionId: string): 'alpha' | 'number' {
+  const p = getSettings().prefs;
+  return p.sectionOrder?.[sectionId] ?? p.studentOrder;
+}
+
+/** يغيّر ترتيب شعبة واحدة فقط — أرقام طلاب الشعب الأخرى لا تتغير */
+export function setSectionOrder(sectionId: string, order: 'alpha' | 'number') {
+  const p = getSettings().prefs;
+  setPrefs({ sectionOrder: { ...(p.sectionOrder ?? {}), [sectionId]: order } });
+}
+
+/** تغيير الإعداد العام: يُثبَّت ترتيب الشعب الموجودة كما هو، والجديد ينطبق على الشعب الجديدة فقط */
+export function setDefaultOrder(order: 'alpha' | 'number') {
+  const p = getSettings().prefs;
+  const map = { ...(p.sectionOrder ?? {}) };
+  for (const s of where('sections', () => true)) if (!map[s.id]) map[s.id] = p.studentOrder;
+  setPrefs({ sectionOrder: map, studentOrder: order });
+}
+
 export function studentsOf(sectionId: string): Student[] {
-  const order = getSettings().prefs.studentOrder;
+  const order = orderOf(sectionId);
   const list = where('students', (s) => s.section_id === sectionId);
   if (order === 'number') {
     return list.sort((a, b) => (a.number ?? 1e9) - (b.number ?? 1e9) || a.created_at.localeCompare(b.created_at) || compareArabic(a.name, b.name));
@@ -100,7 +120,8 @@ export function sheetOf(book: Gradebook, visiting: Set<string> = new Set()): She
     const src = col.source ? get('gradebooks', col.source.book_id) : undefined;
     if (!src || visiting.has(src.id)) return null;
     const srcRows = sheetOf(src, visiting);
-    return new Map(srcRows.map((r) => [r.student.id, r.values[col.source!.column_id] ?? null]));
+    const cid = col.source!.column_id;
+    return new Map(srcRows.map((r) => [r.student.id, r.exempt[cid] ? 'exempt' as const : r.values[cid] ?? null]));
   });
   visiting.delete(book.id);
   sheetCache.set(book.id, rows);
@@ -254,10 +275,12 @@ export function dashboard() {
   const students = all('students').filter((s) => sections.some((x) => x.id === s.section_id));
   const books = gradebooksOf().filter((b) => !b.archived);
   // آخر سجل تغيّرت درجاته
+  // (من السجلات الحالية فقط: لا سجل مؤرشف ولا محذوف)
+  const live = new Set(books.map((b) => b.id));
   const lastGrade = all('grades').reduce<{ at: string; book: string } | null>((best, g) => (
-    (g.value != null || g.mark) && (!best || g.updated_at > best.at) ? { at: g.updated_at, book: g.gradebook_id } : best
+    live.has(g.gradebook_id) && (g.value != null || g.mark) && (!best || g.updated_at > best.at) ? { at: g.updated_at, book: g.gradebook_id } : best
   ), null);
-  const lastBook = lastGrade ? get('gradebooks', lastGrade.book) : books[0];
+  const lastBook = (lastGrade ? books.find((b) => b.id === lastGrade.book) : undefined) ?? books[0];
   let last: ReturnType<typeof bookStats> & { book: Gradebook } | null = null;
   if (lastBook) {
     const st = bookStats(lastBook);

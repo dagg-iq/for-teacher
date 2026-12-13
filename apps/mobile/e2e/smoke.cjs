@@ -57,9 +57,11 @@ const ROUTES = (process.env.ROUTES || [
   }
   // معرفات من البيانات المحفوظة
   const ids = await page.evaluate(() => {
-    const get = (t) => JSON.parse(localStorage.getItem(`nahj.t.${t}`) || '[]');
+    // التخزين مقسّم: nahj.b.<جدول>.<0..15> = { rows, dirty }
+    const get = (t) => { const out = []; for (let b = 0; b < 16; b++) out.push(...(JSON.parse(localStorage.getItem(`nahj.b.${t}.${b}`) || 'null')?.rows ?? [])); return out.filter((r) => !r.deleted); };
     return { classes: get('classes'), sections: get('sections'), students: get('students'), books: get('gradebooks') };
   });
+  if (!ids.sections.length || !ids.books.length) throw new Error('لم تُقرأ البيانات التجريبية من التخزين');
   const extra = [];
   if (ids.classes[0]) extra.push(`/class/${ids.classes[0].id}`);
   if (ids.sections[0]) extra.push(`/section/${ids.sections[0].id}`, `/section/${ids.sections[0].id}?tab=books`, `/section/${ids.sections[0].id}?tab=attendance`, `/section/import?id=${ids.sections[0].id}`, `/attendance?section=${ids.sections[0].id}`, `/voice?section=${ids.sections[0].id}`,

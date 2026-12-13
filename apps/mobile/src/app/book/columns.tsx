@@ -1,5 +1,5 @@
 import {
-  arDigits, defaultBoost, displayToFormula, evaluateRow, formatScore, formulaToDisplay, FUNCTION_HELP,
+  arDigits, countGrades, defaultBoost, displayToFormula, evaluateRow, formatScore, formulaToDisplay, FUNCTION_HELP,
   quickFormula, uuid, validateFormula, type GradeColumn, type Gradebook } from '@nahj/shared';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -9,7 +9,7 @@ import { Group, Pill, Stepper, ToggleRow } from '@/components/kit';
 import { PressScale } from '@/components/motion';
 import { Sheet } from '@/components/sheet';
 import { Button, Card, Chip, Empty, Field, Header, IconButton, Row, Screen, Segmented, SectionTitle, T } from '@/components/ui';
-import { get, update, useQuery } from '@/data/db';
+import { get, removeColumn, update, useQuery, where } from '@/data/db';
 import { booksOfSection, linkLabel, sheetOf } from '@/data/queries';
 import { Alert } from '@/lib/dialog';
 import { useTheme } from '@/lib/theme';
@@ -33,9 +33,21 @@ export default function Columns() {
   };
   const del = (col: GradeColumn) => {
     const users = book.columns.filter((x) => x.formula?.includes(`{${col.id}}`));
-    Alert.alert(`حذف «${col.name}»؟`, users.length ? `تعتمد عليه: ${users.map((u) => u.name).join('، ')}. ستصبح فارغة حتى تعدّل معادلاتها.` : 'ستُحذف درجات هذا العمود من السجل.', [
+    // سجلات أخرى تأخذ قيمة هذا العمود (مثل سعي الفصل من مجموع الشهر)
+    const linkedFrom = where('gradebooks', (b) => b.id !== book.id && b.columns.some((x) => x.kind === 'link' && x.source?.book_id === book.id && x.source.column_id === col.id));
+    const count = where('grades', (g) => g.gradebook_id === book.id && g.column_id === col.id).length;
+    const lines = [
+      count ? `ستُحذف ${countGrades(count)} مسجلة في هذا العمود.` : 'لا توجد درجات مسجلة في هذا العمود.',
+      users.length ? `⚠️ أعمدة تعتمد عليه ستصبح فارغة حتى تعدّل معادلاتها: ${users.map((u) => u.name).join('، ')}.` : '',
+      linkedFrom.length ? `⚠️ سجلات تأخذ قيمته ستصبح فارغة: ${linkedFrom.map((b) => b.title).join('، ')}.` : '',
+      book.result.column_id === col.id ? '⚠️ هذا عمود النتيجة: لن يظهر ناجح/راسب ولا الترتيب حتى تختار عمود نتيجة آخر.' : '',
+    ].filter(Boolean);
+    Alert.alert(`حذف «${col.name}»؟`, lines.join('\n\n'), [
       { text: 'إلغاء', style: 'cancel' },
-      { text: 'حذف', style: 'destructive', onPress: () => save(book.columns.filter((x) => x.id !== col.id), book.result.column_id === col.id ? { ...book.result, column_id: null } : book.result) },
+      { text: 'حذف', style: 'destructive', onPress: () => {
+        removeColumn(book.id, col.id, book.columns.filter((x) => x.id !== col.id), book.result.column_id === col.id ? { ...book.result, column_id: null } : book.result);
+        toast(`حُذف «${col.name}»`, { icon: 'trash' });
+      } },
     ]);
   };
 
@@ -81,9 +93,22 @@ export default function Columns() {
           onClose={() => setEditing(null)}
           onSave={(col) => {
             const exists = book.columns.some((x) => x.id === col.id);
-            save(exists ? book.columns.map((x) => (x.id === col.id ? col : x)) : [...book.columns, col]);
-            setEditing(null);
-            toast('حُفظ العمود', { icon: 'check' });
+            const commit = () => {
+              save(exists ? book.columns.map((x) => (x.id === col.id ? col : x)) : [...book.columns, col]);
+              setEditing(null);
+              toast('حُفظ العمود', { icon: 'check' });
+            };
+            // تخفيض العظمى تحت درجات مسجلة: تنبيه قبل الحفظ (تلك الدرجات تصبح أكبر من العظمى)
+            const over = exists && col.kind === 'input'
+              ? where('grades', (g) => g.gradebook_id === book.id && g.column_id === col.id && g.value != null && g.value > col.max + 1e-9)
+              : [];
+            if (!over.length) return commit();
+            const top = Math.max(...over.map((g) => g.value ?? 0));
+            Alert.alert('درجات أكبر من العظمى الجديدة',
+              `${countGrades(over.length)} في «${col.name}» أكبر من ${arDigits(col.max)} (أعلاها ${formatScore(top)}). ستبقى كما هي لكن النسب والنتيجة ستتأثر. راجعها بعد الحفظ.`, [
+                { text: 'إلغاء', style: 'cancel' },
+                { text: 'حفظ على أي حال', style: 'destructive', onPress: commit },
+              ]);
           }} />
       ) : null}
     </Screen>

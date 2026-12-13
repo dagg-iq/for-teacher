@@ -363,10 +363,11 @@ function EntryRow({ row, index, col, bookId, decider, inputRef, onNext, divider,
     if (n !== v || mark) setGrade(bookId, row.student.id, col.id, n, null);
     return true;
   };
-  const toggleAbsent = () => {
+  // «غ» غائب (صفر)، «م» معفى (يخرج من الحساب)، «غش» (صفر) — ضغطة ثانية تلغي
+  const toggleMark = (mk: 'absent' | 'exempt' | 'cheat') => {
     tap('select');
-    if (mark === 'absent') setGrade(bookId, row.student.id, col.id, null, null);
-    else setGrade(bookId, row.student.id, col.id, null, 'absent');
+    if (mark === mk) setGrade(bookId, row.student.id, col.id, null, null);
+    else setGrade(bookId, row.student.id, col.id, mk === 'cheat' ? 0 : null, mk);
   };
   const dv = decider ? row.values[decider.id] : null;
   return (
@@ -378,11 +379,15 @@ function EntryRow({ row, index, col, bookId, decider, inputRef, onNext, divider,
           <T size={11} color={row.verdict && !row.verdict.pass ? tone.bad.ink : c.ink3}>{decider.name}: {formatScore(dv)}</T>
         ) : null}
       </View>
-      <Pressable onPress={toggleAbsent} accessibilityLabel={`غائب ${row.student.name}`} hitSlop={6}
-        style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: mark === 'absent' ? tone.warn.bg : 'transparent', borderWidth: mark === 'absent' ? 0 : 1, borderColor: c.line }}>
-        <T size={13} weight="bold" color={mark === 'absent' ? tone.warn.ink : c.ink3} style={{ lineHeight: 20 }}>غ</T>
-      </Pressable>
-      {mark && mark !== 'absent' ? <Pill small label={MARK_LABEL[mark]} tone="info" /> : null}
+      {([['absent', 'غ', 'غائب', tone.warn], ['exempt', 'م', 'معفى', tone.info], ['cheat', 'غش', 'غش', tone.bad]] as const).map(([mk, label, name, t]) => {
+        const on = mark === mk;
+        return (
+          <Pressable key={mk} onPress={() => toggleMark(mk)} accessibilityLabel={`${name} ${row.student.name}`} accessibilityState={{ selected: on }} hitSlop={4}
+            style={{ minWidth: 32, height: 32, paddingHorizontal: 4, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? t.bg : 'transparent', borderWidth: on ? 0 : 1, borderColor: c.line }}>
+            <T size={12} weight="bold" color={on ? t.ink : c.ink3} style={{ lineHeight: 18 }}>{label}</T>
+          </Pressable>
+        );
+      })}
       <TextInput
         ref={inputRef}
         value={mark === 'absent' && !text ? '' : text}
@@ -393,8 +398,8 @@ function EntryRow({ row, index, col, bookId, decider, inputRef, onNext, divider,
         returnKeyType="next"
         keyboardType="decimal-pad"
         selectTextOnFocus
-        placeholder={mark === 'absent' ? 'غائب' : '—'}
-        placeholderTextColor={mark === 'absent' ? tone.warn.ink : c.ink3}
+        placeholder={mark ? MARK_LABEL[mark] : '—'}
+        placeholderTextColor={mark === 'absent' ? tone.warn.ink : mark === 'exempt' ? tone.info.ink : mark === 'cheat' ? tone.bad.ink : c.ink3}
         accessibilityLabel={`درجة ${row.student.name}`}
         style={{
           width: 72, height: 44, borderRadius: 14, borderWidth: bad ? 2 : 1, borderColor: bad ? tone.bad.ink : c.line,
@@ -452,7 +457,7 @@ function Table({ rows, columns, deciderId, highlight, onCell }: {
                 const content = (
                   <>
                     <T size={15} weight={col.kind !== 'input' ? 'bold' : 'medium'} color={r.critical[col.id] ? tone.warn.ink : fail ? tone.bad.ink : m === 'absent' && !v ? tone.warn.ink : col.kind === 'formula' ? c.accent : c.ink}>
-                      {m === 'absent' && !v ? 'غ' : m === 'exempt' ? 'مع' : formatScore(v)}
+                      {m === 'absent' && !v ? 'غ' : m === 'exempt' || (r.exempt[col.id] && v == null) ? 'مع' : m === 'cheat' ? 'غش' : formatScore(v)}
                     </T>
                     {r.overridden[col.id] ? <View style={{ position: 'absolute', top: 6, left: 6, width: 6, height: 6, backgroundColor: c.gold }} /> : null}
                   </>

@@ -192,9 +192,9 @@ export function parseIsoDay(s: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
-/** العام الدراسي الحالي «٢٠٢٦–٢٠٢٧» (يبدأ في أيلول) */
+/** العام الدراسي الحالي «٢٠٢٦–٢٠٢٧» (يبدأ في آب: التحضير والسجلات الجديدة تبدأ قبل الدوام) */
 export function schoolYear(d: Date = new Date()): string {
-  const y = d.getMonth() >= 8 ? d.getFullYear() : d.getFullYear() - 1;
+  const y = d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1;
   return `${y}-${y + 1}`;
 }
 

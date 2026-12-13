@@ -1,4 +1,4 @@
-import { arDigits, formatPercent, formatYear, type Gradebook } from '@nahj/shared';
+import { arDigits, formatPercent, formatYear, SECOND_ROUND, type Gradebook } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -7,6 +7,8 @@ import { Pill } from '@/components/kit';
 import { PressScale } from '@/components/motion';
 import { Card, Chip, Empty, Fab, Header, IconButton, Row, Screen, T } from '@/components/ui';
 import { get, getLocal, setLocal, useQuery, useSettings } from '@/data/db';
+import { addSecondRound } from '@/data/grades';
+import { Alert } from '@/lib/dialog';
 import { allSections, booksOfSection, bookProgress, criticalCount, resultStats, sectionClass, sectionLabel } from '@/data/queries';
 import { useWide } from '@/lib/hooks';
 import { useTheme } from '@/lib/theme';
@@ -91,6 +93,20 @@ export default function Grades() {
                   );
                 })}
                 </View>
+                {!archived && set.books.some((b) => b.role === 'annual') && !set.books.some((b) => b.template === SECOND_ROUND) ? (
+                  <PressScale scaleTo={0.98} accessibilityLabel="إضافة سجل الدور الثاني"
+                    onPress={() => Alert.alert('سجل الدور الثاني', 'يُضاف سجل للراسبين: الناجح تبقى نتيجته كما هي، والراسب نتيجته = (السعي السنوي + امتحان الدور الثاني) ÷ ٢.', [
+                      { text: 'إلغاء', style: 'cancel' },
+                      { text: 'إضافة', onPress: () => { const id = addSecondRound(set.id); if (id) router.push(`/book/${id}`); } },
+                    ])}
+                    style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: c.line, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Icon name="plus" size={18} color={c.accent} />
+                    <View style={{ flex: 1 }}>
+                      <T weight="bold" size={14}>إضافة الدور الثاني</T>
+                      <T dim size={12}>للراسبين في نهاية السنة: النتيجة بعد الدور الثاني</T>
+                    </View>
+                  </PressScale>
+                ) : null}
               </View>
             ))}
 

@@ -238,14 +238,69 @@ export function roundHalfUp(n: number, digits = 0): number {
 
 type Val = number | null;
 
-function evalNode(n: Node, get: (id: string) => Val): Val {
+/**
+ * سياق «المعفى»: العمود المعفى ليس صفراً ولا ناقصاً — يخرج من الحساب ويُعاد توزيع وزنه.
+ * يُطبَّق على المعادلات الخطية (مجموع، معدل، معدل مرجّح، (أ + ب) ÷ ٢):
+ *   النتيجة = مجموع الحاضر × (العظمى الكلية ÷ عظمى الحاضر)
+ * مثال: تحريري ٦٠/٧٠ وشفهي معفى ← المجموع ٨٥٫٧١ من ١٠٠، و(شهر معفى + ٧٠) ÷ ٢ ← ٧٠.
+ */
+export interface ExemptCtx { exempt: Set<string>; max: (id: string) => number }
+
+interface Lin { terms: { id: string; w: number }[]; strict: boolean }
+
+/** يفكّك تعبيراً خطياً: مجموع حدود كل منها {عمود} أو رقم × {عمود} */
+function linearTerms(n: Node): Lin | null {
+  if (n.k === 'ref') return { terms: [{ id: n.id, w: 1 }], strict: false };
+  if (n.k === 'bin' && n.op === '+') {
+    const a = linearTerms(n.a);
+    const b = a && linearTerms(n.b);
+    return a && b ? { terms: [...a.terms, ...b.terms], strict: true } : null;
+  }
+  if (n.k === 'bin' && n.op === '*') {
+    if (n.a.k === 'num' && n.b.k === 'ref') return { terms: [{ id: n.b.id, w: n.a.v }], strict: false };
+    if (n.b.k === 'num' && n.a.k === 'ref') return { terms: [{ id: n.a.id, w: n.b.v }], strict: false };
+    return null;
+  }
+  if (n.k === 'call' && n.fn === 'sum') {
+    const terms: Lin['terms'] = [];
+    for (const a of n.args) { const l = linearTerms(a); if (!l) return null; terms.push(...l.terms); }
+    return { terms, strict: false };
+  }
+  return null;
+}
+
+/** مجموع خطي فيه أعمدة معفاة: يُرجع القيمة بعد إعادة التوزيع، أو undefined إن لم ينطبق */
+function exemptSum(n: Node, get: (id: string) => Val, ctx: ExemptCtx): Val | undefined {
+  if (!(n.k === 'bin' && n.op === '+') && !(n.k === 'call' && n.fn === 'sum')) return undefined;
+  const lin = linearTerms(n);
+  if (!lin || lin.terms.length < 2 || !lin.terms.some((t) => ctx.exempt.has(t.id))) return undefined;
+  let sum = 0, allW = 0, presentW = 0, any = false;
+  for (const t of lin.terms) {
+    const m = Math.max(0, ctx.max(t.id) || 0) * t.w;
+    allW += m;
+    if (ctx.exempt.has(t.id)) continue;
+    const v = get(t.id);
+    if (v == null) { if (lin.strict) return null; continue; }
+    sum += v * t.w;
+    presentW += m;
+    any = true;
+  }
+  if (!any) return null;
+  return presentW > 0 ? (sum * allW) / presentW : sum;
+}
+
+function evalNode(n: Node, get: (id: string) => Val, ctx?: ExemptCtx): Val {
+  if (ctx?.exempt.size) {
+    const r = exemptSum(n, get, ctx);
+    if (r !== undefined) return r;
+  }
   switch (n.k) {
     case 'num': return n.v;
     case 'ref': return get(n.id);
-    case 'neg': { const a = evalNode(n.a, get); return a == null ? null : -a; }
+    case 'neg': { const a = evalNode(n.a, get, ctx); return a == null ? null : -a; }
     case 'bin': {
-      const a = evalNode(n.a, get);
-      const b = evalNode(n.b, get);
+      const a = evalNode(n.a, get, ctx);
+      const b = evalNode(n.b, get, ctx);
       if (a == null || b == null) return null;
       switch (n.op) {
         case '+': return a + b;
@@ -264,11 +319,11 @@ function evalNode(n: Node, get: (id: string) => Val): Val {
     }
     case 'call': {
       if (n.fn === 'if') {
-        const c = evalNode(n.args[0], get);
+        const c = evalNode(n.args[0], get, ctx);
         if (c == null) return null;
-        return evalNode(c ? n.args[1] : n.args[2], get);
+        return evalNode(c ? n.args[1] : n.args[2], get, ctx);
       }
-      const vals = n.args.map((a) => evalNode(a, get));
+      const vals = n.args.map((a) => evalNode(a, get, ctx));
       const present = vals.filter((v): v is number => v != null);
       switch (n.fn) {
         case 'avg': return present.length ? present.reduce((s, v) => s + v, 0) / present.length : null;
@@ -289,8 +344,8 @@ function evalNode(n: Node, get: (id: string) => Val): Val {
   }
 }
 
-export function evaluate(expr: string, get: (id: string) => Val): Val {
-  const v = evalNode(compile(expr), get);
+export function evaluate(expr: string, get: (id: string) => Val, ctx?: ExemptCtx): Val {
+  const v = evalNode(compile(expr), get, ctx);
   return v == null || !Number.isFinite(v) ? null : v;
 }
 
@@ -332,8 +387,11 @@ function safeRefs(expr: string): string[] {
  * يحسب صف طالب كاملاً: يأخذ قيم أعمدة الإدخال ويُرجع كل الأعمدة (إدخال + محسوبة).
  * المعادلة الخاطئة تُرجع فارغاً بدل أن تكسر السجل.
  */
-export function evaluateRow(columns: GradeColumn[], inputs: Record<string, Val>, overrides: Record<string, Val> = {}): Record<string, Val> {
+export function evaluateRow(columns: GradeColumn[], inputs: Record<string, Val>, overrides: Record<string, Val> = {}, exempt?: Set<string>): Record<string, Val> {
   const out: Record<string, Val> = {};
+  // exempt: أعمدة الإدخال/الربط المعفاة؛ تُضاف إليها الأعمدة المحسوبة التي كل مصادرها معفاة
+  const byIdMax = new Map(columns.map((c) => [c.id, c.max]));
+  const ctx: ExemptCtx | undefined = exempt?.size ? { exempt, max: (id) => byIdMax.get(id) ?? 0 } : undefined;
   // الإدخال والمرتبط قيمهما جاهزة؛ والتعديل اليدوي (رفع درجة حرجة مثلاً) يحل محل القيمة
   for (const c of columns) if (c.kind !== 'formula') out[c.id] = overrides[c.id] ?? inputs[c.id] ?? null;
   let order: string[];
@@ -342,8 +400,12 @@ export function evaluateRow(columns: GradeColumn[], inputs: Record<string, Val>,
   for (const id of order) {
     const col = byId.get(id)!;
     if (overrides[id] != null) { out[id] = overrides[id]; continue; }
+    if (exempt?.size) {
+      const refs = safeRefs(col.formula ?? '');
+      if (refs.length && refs.every((r) => exempt.has(r))) { exempt.add(id); out[id] = null; continue; }
+    }
     try {
-      out[id] = applyRounding(evaluate(col.formula ?? '', (r) => out[r] ?? null), col.round);
+      out[id] = applyRounding(evaluate(col.formula ?? '', (r) => out[r] ?? null, ctx), col.round);
     } catch {
       out[id] = null;
     }

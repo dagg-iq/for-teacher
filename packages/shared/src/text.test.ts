@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { setDigitStyle } from './format';
+import { parseNumber, setDigitStyle } from './format';
 setDigitStyle('arab');
 import { countStudents, iraqiPhone, parseNameList, sortArabic, toCsv } from './text';
 import { chunk, mergeRemote, purgeable } from './sync';
@@ -79,5 +79,19 @@ describe('digit style', () => {
 describe('parseNameList limits', () => {
   it('skips lines that are too long to be a name', () => {
     expect(parseNameList(`أحمد علي\n${'كلمة '.repeat(40)}\nزيد خالد`)).toEqual(['أحمد علي', 'زيد خالد']);
+  });
+});
+
+describe('parseNumber', () => {
+  it('accepts arabic/persian digits and arabic decimal separators', () => {
+    expect(parseNumber('٤٥٫٥')).toBe(45.5);
+    expect(parseNumber('٤٥،٥')).toBe(45.5);
+    expect(parseNumber('45,5')).toBe(45.5);
+    expect(parseNumber('۴۵')).toBe(45);
+    expect(parseNumber(' 7 ')).toBe(7);
+    expect(parseNumber('.5')).toBe(0.5);
+  });
+  it('rejects hex, exponent and junk', () => {
+    for (const s of ['0x10', '1e2', 'Infinity', '4.5.6', '', '١٢أ']) expect(parseNumber(s)).toBeNull();
   });
 });

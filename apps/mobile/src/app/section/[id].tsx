@@ -8,7 +8,7 @@ import { PressScale } from '@/components/motion';
 import { Sheet, SheetItem } from '@/components/sheet';
 import { Button, Card, Divider, Empty, Field, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
 import { get, insertMany, remove, setPrefs, update, updateMany, useQuery, useSettings, where } from '@/data/db';
-import { absencesOf, nextSeq, sectionClass, sectionLabel, studentsOf } from '@/data/queries';
+import { absencesOf, nextSeq, sectionClass, sectionLabel, setSectionOrder, studentsOf } from '@/data/queries';
 import { Alert } from '@/lib/dialog';
 import { exportStudentList } from '@/lib/export';
 import { fonts, useTheme } from '@/lib/theme';
@@ -92,7 +92,7 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
   const students = useQuery(() => studentsOf(sectionId), [sectionId]);
   const absences = useQuery(() => new Map(students.map((s) => [s.id, absencesOf(s.id).count])), [students]);
   const shown = q.trim() ? students.filter((s) => normalizeArabic(s.name).includes(normalizeArabic(q))) : students;
-  const alpha = prefs.studentOrder !== 'number';
+  const alpha = (prefs.sectionOrder?.[sectionId] ?? prefs.studentOrder) !== 'number';
 
   const addNames = (names: string[]) => {
     const seq = nextSeq(sectionId);
@@ -143,7 +143,7 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
   };
   const toSequence = (fromAlpha: boolean) => {
     if (fromAlpha) lockOrder();
-    setPrefs({ studentOrder: 'number' });
+    setSectionOrder(sectionId, 'number');
   };
 
   return (
@@ -212,7 +212,7 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
           <T weight="bold" size={14}>ترتيب القائمة والأرقام</T>
           <Segmented options={[{ key: 'alpha', label: 'أبجدي' }, { key: 'number', label: 'حسب التسلسل' }]} value={alpha ? 'alpha' : 'number'}
             onChange={(v) => {
-              if (v === 'alpha') { setPrefs({ studentOrder: 'alpha' }); setReorder(false); return; }
+              if (v === 'alpha') { setSectionOrder(sectionId, 'alpha'); setReorder(false); return; }
               Alert.alert('الترتيب حسب التسلسل', 'كيف يبدأ التسلسل؟', [
                 { text: 'إلغاء', style: 'cancel' },
                 { text: 'كما هو الآن (أبجدياً)', onPress: () => toSequence(true) },

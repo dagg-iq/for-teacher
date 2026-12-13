@@ -1,4 +1,4 @@
-import { arDigits, isoDay } from '@nahj/shared';
+import { arDigits, countStudents, isoDay } from '@nahj/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Share, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
@@ -82,7 +82,7 @@ function One({ sectionId }: { sectionId: string }) {
         <Animated.View style={anim}>
           <T display size={name && name.length > 18 ? 28 : 34} color={c.heroInk} center>{name ?? 'من سيجيب؟'}</T>
         </Animated.View>
-        <T size={13} color={c.heroInk2}>{noRepeat ? `بقي ${arDigits(Math.max(0, students.length - usedCount))} لم يُختاروا` : `${arDigits(students.length)} طالب`}{skipAbsent && absentToday.size ? ` · استُبعد ${arDigits(absentToday.size)} غائب اليوم` : ''}</T>
+        <T size={13} color={c.heroInk2}>{noRepeat ? `بقي ${arDigits(Math.max(0, students.length - usedCount))} لم يُختاروا` : countStudents(students.length)}{skipAbsent && absentToday.size ? ` · استُبعد ${arDigits(absentToday.size)} غائب اليوم` : ''}</T>
         {noRepeat && usedCount ? <Chip small label="إعادة القرعة من جديد" onPress={() => { used.current.clear(); setUsedCount(0); setName(null); }} /> : null}
       </Card>
       <Button title={rolling ? '…' : 'اختر طالباً'} icon="shuffle" disabled={rolling || !students.length} onPress={roll} />

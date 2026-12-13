@@ -17,7 +17,8 @@ export default function ImportStudents() {
   const [text, setText] = useState('');
   const [sort, setSort] = useState(true);
   const [busy, setBusy] = useState(false);
-  const alpha = useSettings().prefs.studentOrder !== 'number';
+  const prefs = useSettings().prefs;
+  const alpha = (prefs.sectionOrder?.[id] ?? prefs.studentOrder) !== 'number';
   const existing = useMemo(() => new Set(studentsOf(id).map((s) => normalizeArabic(s.name))), [id]);
   const parsed = useMemo(() => parseNameList(text), [text]);
   const fresh = parsed.filter((n) => !existing.has(normalizeArabic(n)));

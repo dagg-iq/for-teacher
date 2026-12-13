@@ -7,6 +7,7 @@ import {
   MARK_LABEL, NOTE_KIND_LABEL, parseIsoDay, periodName, WEEK_ORDER, type AttendanceStatus, type Gradebook, type SheetRow,
 } from '@nahj/shared';
 import { all, get, getSettings, getTimetable } from '@/data/db';
+const absAlert = () => getSettings().prefs.absenceAlert ?? 5;
 import {
   absencesOf, attendanceDays, booksOfSection, deciderOf, sectionLabel, sectionReport, sheetOf, studentsOf,
 } from '@/data/queries';
@@ -63,6 +64,7 @@ function cellOf(r: SheetRow, colId: string): { text: string; mark: boolean } {
   if (m && m !== 'absent') return { text: MARK_LABEL[m], mark: true };
   const v = r.values[colId];
   if (m === 'absent' && (v == null || v === 0)) return { text: MARK_LABEL.absent, mark: true };
+  if (v == null && r.exempt[colId]) return { text: MARK_LABEL.exempt, mark: true };
   return { text: v == null ? '' : formatScore(v, 2), mark: false };
 }
 
@@ -163,7 +165,7 @@ export function reportDoc(sectionId: string, ex: Extras): PrintDoc {
     },
     {
       id: 'absences', title: 'الغياب', empty: rep.absences.length ? null : 'لا غيابات',
-      html: `${h3('الغياب والتأخير')}${table(['ت', 'اسم الطالب', 'غائب', 'متأخر', 'مُجاز'], rep.absences.map((a, i) => [td(arDigits(i + 1)), td(esc(a.student.name), 'name'), td(arDigits(a.absent), a.absent >= 5 ? 'fail' : ''), td(arDigits(a.late)), td(arDigits(a.excused))]))}`,
+      html: `${h3('الغياب والتأخير')}${table(['ت', 'اسم الطالب', 'غائب', 'متأخر', 'مُجاز'], rep.absences.map((a, i) => [td(arDigits(i + 1)), td(esc(a.student.name), 'name'), td(arDigits(a.absent), a.absent >= absAlert() ? 'fail' : ''), td(arDigits(a.late)), td(arDigits(a.excused))]))}`,
     },
   ];
   return {
@@ -289,7 +291,7 @@ export function attendanceDoc(sectionId: string, ex: Extras): PrintDoc {
     blocks: [
       { id: 'legend', title: 'ملاحظة', on: false, html: '<div class="atom para muted">الأعمدة الأخيرة: عدد أيام الغياب والتأخير والإجازة في المدة.</div>' },
       { id: 'grid', title: 'جدول الأيام', empty: days.length ? null : 'لا أيام مسجّلة في المدة', html: grid },
-      { id: 'totals', title: 'الأكثر غياباً', empty: totals.length ? null : 'لا غيابات', html: `${h3('الأكثر غياباً')}${table(['ت', 'اسم الطالب', 'غائب', 'متأخر'], totals.map((x, i) => [td(arDigits(i + 1)), td(esc(x.s.name), 'name'), td(arDigits(x.a), x.a >= 5 ? 'fail' : ''), td(arDigits(x.l))]))}` },
+      { id: 'totals', title: 'الأكثر غياباً', empty: totals.length ? null : 'لا غيابات', html: `${h3('الأكثر غياباً')}${table(['ت', 'اسم الطالب', 'غائب', 'متأخر'], totals.map((x, i) => [td(arDigits(i + 1)), td(esc(x.s.name), 'name'), td(arDigits(x.a), x.a >= absAlert() ? 'fail' : ''), td(arDigits(x.l))]))}` },
       { id: 'log', title: 'سجل الأيام (الغائبون بالأسماء)', on: false, empty: days.length ? null : 'لا أيام مسجّلة', html: `${h3('سجل الأيام')}${table(['اليوم', 'الغائبون', 'المتأخرون', 'المجازون'], log)}` },
     ],
     extras: [{ key: 'range', label: 'المدة', kind: 'choice', def: 'month', choices: [{ key: 'week', label: 'آخر أسبوع' }, { key: 'month', label: 'هذا الشهر' }, { key: 'all', label: 'كل الأيام' }] }],

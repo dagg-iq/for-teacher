@@ -1,4 +1,4 @@
-import { arDigits, formatPercent, formatScore } from '@nahj/shared';
+import { arDigits, countStudents, formatPercent, formatScore } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -79,7 +79,7 @@ export default function Reports() {
                     <PressScale key={s.book.id} onPress={() => router.push(`/book/${s.book.id}`)} scaleTo={0.98}>
                       <Row style={{ justifyContent: 'space-between' }}>
                         <T size={14}>{s.book.title}</T>
-                        <Pill small label={`${arDigits(s.critical)} طالب`} tone="warn" />
+                        <Pill small label={countStudents(s.critical)} tone="warn" />
                       </Row>
                     </PressScale>
                   ))}

@@ -41,6 +41,8 @@ export interface Prefs {
   printHeader: boolean;
   /** ترتيب الطلاب: أبجدي، أو حسب التسلسل (ترتيب الإضافة أو الترتيب اليدوي) */
   studentOrder: 'alpha' | 'number';
+  /** ترتيب كل شعبة على حدة (يغلب studentOrder، الذي يبقى الافتراضي للشعب الجديدة) */
+  sectionOrder?: Record<string, 'alpha' | 'number'>;
   /** إظهار عدد الغيابات بجانب اسم الطالب في القوائم */
   showAbsences: boolean;
   /** حد التنبيه للغياب: من هذا العدد يظهر الطالب بالأحمر */
@@ -465,6 +467,20 @@ export function upsertMany<K extends TableName>(t: K, items: { id: string; data:
       : { ...data, id, created_at: ts, updated_at: ts, deleted: false }) as unknown as TableRow[K]);
   }
   changed();
+}
+
+/** حذف عمود من سجل مع درجاته (حذف ناعم يُزامَن) — يُرجع عدد الدرجات المحذوفة */
+export function removeColumn(bookId: string, columnId: string, columns: TableRow['gradebooks']['columns'], result: TableRow['gradebooks']['result']): number {
+  const ts = nowIso();
+  const book = state.tables.gradebooks.get(bookId);
+  if (!book || book.deleted) return 0;
+  let n = 0;
+  for (const g of state.tables.grades.values()) {
+    if (g.gradebook_id === bookId && g.column_id === columnId && !g.deleted) { touch('grades', { ...g, deleted: true, updated_at: ts }); n++; }
+  }
+  touch('gradebooks', { ...book, columns, result, updated_at: ts } as Base);
+  changed();
+  return n;
 }
 
 /** حذف ناعم مع حذف ما يتبعه */

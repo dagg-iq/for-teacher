@@ -1,7 +1,7 @@
 /**
  * نقل طالب إلى شعبة أخرى نقلاً كاملاً:
  *  - درجاته: كل سجل في شعبته القديمة يُطابَق بنظيره في الشعبة الجديدة (نفس دور سجل السنة وترتيبه، أو نفس العنوان)،
- *    وكل عمود إدخال يُطابَق بالاسم؛ الدرجة تُنقل وتُحذف من القديم. ما لا نظير له يبقى محفوظاً في القديم.
+ *    وكل عمود إدخال أو معادلة (قرار رفع الدرجة الحرجة) يُطابَق بالاسم؛ الدرجة تُنقل وتُحذف من القديم. ما لا نظير له يبقى محفوظاً في القديم.
  *  - حضوره وغياباته تنتقل معه، وملاحظاته تبقى (مرتبطة بالطالب).
  *  - يُسجَّل في ملفه «منقول من …» بالتاريخ.
  */
@@ -49,9 +49,11 @@ function run(studentId: string, toSectionId: string, dry: boolean): TransferResu
     const target = bookMap.get(g.gradebook_id);
     const col = src.columns.find((c) => c.id === g.column_id);
     // الأعمدة المتشابهة الاسم: نطابق بترتيبها بين نظيراتها
-    const same = col ? src.columns.filter((c) => c.kind === 'input' && norm(c.name) === norm(col.name)) : [];
+    // أعمدة الإدخال (الدرجات)، والمحسوبة أيضاً: قيمتها المخزّنة قرار رفع درجة حرجة (٤٨ ← ٥٠)
+    // يُنقل معه، ويسقط تلقائياً إن لم تعد الدرجة في النطاق الحرج هناك
+    const same = col ? src.columns.filter((c) => c.kind === col.kind && norm(c.name) === norm(col.name)) : [];
     const k = col ? same.findIndex((c) => c.id === col.id) : -1;
-    const tcol = target && col && col.kind === 'input' ? target.columns.filter((c) => c.kind === 'input' && norm(c.name) === norm(col.name))[k] : undefined;
+    const tcol = target && col && col.kind !== 'link' ? target.columns.filter((c) => c.kind === col.kind && norm(c.name) === norm(col.name))[k] : undefined;
     if (!target || !tcol) { res.kept++; continue; }
     moves.push({ id: gradeId(target.id, studentId, tcol.id), data: { gradebook_id: target.id, student_id: studentId, column_id: tcol.id, value: g.value, mark: g.mark ?? null } });
     drop.push(g.id);
