@@ -83,6 +83,7 @@ function bookTable(book: Gradebook) {
     if (m && m !== 'absent') return MARK_LABEL[m];
     const v = r.values[colId];
     if (m === 'absent' && (v == null || v === 0)) return MARK_LABEL.absent;
+    if (v == null && r.exempt[colId]) return MARK_LABEL.exempt;
     return v == null ? null : v;
   };
   return { rows, cols, decider, cell };

@@ -153,6 +153,33 @@ export function buildYearSet(plan: YearPlan): BookSpec[] {
   return specs;
 }
 
+/** علامة سجل «الدور الثاني» في حقل template (دوره في المجموعة final حتى لا يحتاج الخادم تغييراً) */
+export const SECOND_ROUND = 'second-round';
+
+/**
+ * سجل «الدور الثاني»: للراسبين في النتيجة النهائية (أو السعي السنوي إن لم يكن نهائي).
+ *  - الناجح أصلاً: النتيجة بعد الدور الثاني = نتيجته كما هي.
+ *  - الراسب: النتيجة = (السعي السنوي + امتحان الدور الثاني) ÷ ٢، وتبقى فارغة حتى تُدخل درجته.
+ */
+export function secondRoundBook(
+  annual: { id: string; column: GradeColumn },
+  final: { id: string; column: GradeColumn } | null,
+  opts: { pass?: number; boostBelow?: number; round?: GradeColumn['round'] } = {},
+): { columns: GradeColumn[]; result: ResultRule } {
+  const pass = opts.pass ?? 50;
+  const below = opts.boostBelow ?? 3;
+  const max = annual.column.max;
+  const la = linkCol('السعي السنوي', annual.column.max, annual.id, annual.column.id);
+  const lf = final ? linkCol('النتيجة النهائية', final.column.max, final.id, final.column.id) : null;
+  const exam = col('امتحان الدور الثاني', max);
+  const base = lf ?? la;
+  const passAt = roundHalfUp((base.max * pass) / 100, 4);
+  const res = formulaCol('النتيجة بعد الدور الثاني', max,
+    `اذا(${ref(base)} >= ${passAt}، ${ref(base)}، (${ref(la)} + ${ref(exam)}) / 2)`,
+    opts.round ?? 'int', below ? { boost: defaultBoost(max, pass, below) } : {});
+  return { columns: [la, ...(lf ? [lf] : []), exam, res], result: { column_id: res.id, pass, bands: [] } };
+}
+
 // ------------------------------------------------------------------ قوالب سجل واحد
 export interface TemplateDef {
   key: string;
@@ -226,6 +253,8 @@ export interface SheetRow {
   overridden: Record<string, true>;
   /** أعمدة قيمتها في نطاق الدرجات الحرجة ولم يُقرَّر فيها بعد */
   critical: Record<string, true>;
+  /** أعمدة معفاة (معفى في الإدخال، أو كل مصادرها معفاة) — تخرج من الحساب بلا أن تُحسب صفراً */
+  exempt: Record<string, true>;
   verdict: Verdict | null;
   /** الترتيب في الشعبة حسب عمود النتيجة (١ = الأول) */
   rank: number | null;
@@ -236,21 +265,26 @@ export function gradeId(gradebookId: string, studentId: string, columnId: string
 }
 
 /** قيم عمود مرتبط: معرّف الطالب ← القيمة في السجل المصدر */
-export type LinkResolver = (col: GradeColumn) => Map<string, number | null> | null;
+export type LinkResolver = (col: GradeColumn) => Map<string, number | null | 'exempt'> | null;
 
 /** يبني جدول السجل الكامل: لكل طالب كل الأعمدة والنتيجة والترتيب والدرجات الحرجة */
 export function buildSheet(book: Pick<Gradebook, 'id' | 'columns' | 'result'>, students: Student[], grades: Grade[], link?: LinkResolver): SheetRow[] {
   const byKey = new Map<string, Grade>();
   for (const g of grades) if (!g.deleted && g.gradebook_id === book.id) byKey.set(`${g.student_id}|${g.column_id}`, g);
   const decider = book.columns.find((c) => c.id === book.result.column_id) ?? null;
-  const linked = new Map<string, Map<string, number | null> | null>();
+  const linked = new Map<string, Map<string, number | null | 'exempt'> | null>();
   for (const c of book.columns) if (c.kind === 'link') linked.set(c.id, link ? link(c) : null);
   const rows: SheetRow[] = students.map((s) => {
     const inputs: Record<string, number | null> = {};
     const marks: Record<string, Grade['mark']> = {};
     const overrides: Record<string, number | null> = {};
+    const ex = new Set<string>();
     for (const c of book.columns) {
-      if (c.kind === 'link') inputs[c.id] = linked.get(c.id)?.get(s.id) ?? null;
+      if (c.kind === 'link') {
+        const v = linked.get(c.id)?.get(s.id) ?? null;
+        if (v === 'exempt') ex.add(c.id);
+        inputs[c.id] = v === 'exempt' ? null : v;
+      }
       const g = byKey.get(`${s.id}|${c.id}`);
       if (!g) continue;
       if (c.kind === 'input') inputs[c.id] = g.mark === 'absent' || g.mark === 'cheat' ? (g.value ?? 0) : g.value;
@@ -258,9 +292,9 @@ export function buildSheet(book: Pick<Gradebook, 'id' | 'columns' | 'result'>, s
       if (g.mark) marks[c.id] = g.mark;
     }
     // الغائب يُحسب صفراً في المعادلات إلا إذا أُعطي درجة؛ المعفى لا يدخل الحساب
-    for (const c of book.columns) if (marks[c.id] === 'exempt') inputs[c.id] = null;
+    for (const c of book.columns) if (marks[c.id] === 'exempt' && c.kind !== 'formula') { inputs[c.id] = null; ex.add(c.id); }
     let hasOverride = Object.keys(overrides).length > 0;
-    let raw = hasOverride ? evaluateRow(book.columns, inputs) : null;
+    let raw = hasOverride ? evaluateRow(book.columns, inputs, undefined, new Set(ex)) : null;
     if (raw) {
       // رفع الدرجة الحرجة قرار على قيمة محددة: إن تغيّرت الدرجة المحسوبة (صُحّح شهر مثلاً) وخرجت من النطاق الحرج
       // يسقط الرفع وتظهر الدرجة الصحيحة — لا تبقى ٥٠ مكان ٦٤
@@ -271,7 +305,7 @@ export function buildSheet(book: Pick<Gradebook, 'id' | 'columns' | 'result'>, s
       }
       hasOverride = Object.keys(overrides).length > 0;
     }
-    const values = evaluateRow(book.columns, inputs, hasOverride ? overrides : undefined);
+    const values = evaluateRow(book.columns, inputs, hasOverride ? overrides : undefined, ex);
     if (!raw || !hasOverride) raw = values;
     const overridden: Record<string, true> = {};
     for (const k of Object.keys(overrides)) overridden[k] = true;
@@ -282,7 +316,9 @@ export function buildSheet(book: Pick<Gradebook, 'id' | 'columns' | 'result'>, s
       if (v != null && v + 1e-9 >= c.boost.from && v < c.boost.to - 1e-9) critical[c.id] = true;
     }
     const verdict = decider ? verdictFor(values[decider.id], decider.max, book.result) : null;
-    return { student: s, values, raw, marks, overridden, critical, verdict, rank: null };
+    const exempt: Record<string, true> = {};
+    for (const k of ex) exempt[k] = true;
+    return { student: s, values, raw, marks, overridden, critical, exempt, verdict, rank: null };
   });
   if (decider) {
     const ranked = rows.filter((r) => r.values[decider.id] != null).sort((a, b) => (b.values[decider.id]! - a.values[decider.id]!));

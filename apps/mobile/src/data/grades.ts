@@ -1,5 +1,5 @@
-import { buildYearSet, defaultBoost, gradeId, schoolYear, uuid, type Gradebook, type GradeMark, type YearPlan } from '@nahj/shared';
-import { get, insertMany, updateMany, upsert } from './db';
+import { buildYearSet, defaultBoost, gradeId, schoolYear, SECOND_ROUND, secondRoundBook, uuid, type Gradebook, type GradeMark, type YearPlan } from '@nahj/shared';
+import { get, getSettings, insert, insertMany, updateMany, upsert, where } from './db';
 
 /** يكتب درجة طالب في عمود (value = null يمسحها) */
 export function setGrade(bookId: string, studentId: string, columnId: string, value: number | null, mark: GradeMark | null = null) {
@@ -23,6 +23,34 @@ export function createYearSet(sectionIds: string[], plan: YearPlan): string[] {
     first.push(specs[0].id);
   }
   return first;
+}
+
+/** سجلات مجموعة السنة: السعي السنوي، والنهائي، والدور الثاني إن وُجدت */
+export function yearParts(groupId: string) {
+  const books = where('gradebooks', (b) => b.group_id === groupId);
+  const second = books.find((b) => b.template === SECOND_ROUND) ?? null;
+  const annual = books.find((b) => b.role === 'annual') ?? null;
+  const final = books.find((b) => b.role === 'final' && b.template !== SECOND_ROUND) ?? null;
+  return { books, annual, final, second };
+}
+
+/** يضيف سجل «الدور الثاني» لمجموعة سنة (مرة واحدة) — يُرجع معرّفه */
+export function addSecondRound(groupId: string): string | null {
+  const { books, annual, final, second } = yearParts(groupId);
+  if (second) return second.id;
+  const decider = (b: Gradebook | null) => (b ? b.columns.find((c) => c.id === b.result.column_id) ?? null : null);
+  const ac = decider(annual);
+  if (!annual || !ac) return null;
+  const fc = decider(final);
+  const prefs = getSettings().prefs;
+  const spec = secondRoundBook({ id: annual.id, column: ac }, final && fc ? { id: final.id, column: fc } : null, {
+    pass: annual.result.pass, boostBelow: ac.boost ? prefs.criticalBelow ?? 3 : 0, round: ac.round,
+  });
+  const b = insert('gradebooks', {
+    section_id: annual.section_id, title: 'الدور الثاني', template: SECOND_ROUND, columns: spec.columns, result: spec.result,
+    year: annual.year ?? schoolYear(), group_id: groupId, role: 'final', ord: Math.max(0, ...books.map((x) => x.ord ?? 0)) + 1,
+  });
+  return b.id;
 }
 
 /**

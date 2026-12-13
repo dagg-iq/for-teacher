@@ -34,4 +34,11 @@ describe('excel grade import', () => {
     expect(m[3].student).toBeNull();
     expect(m[1].values[3]).toBeNull();
   });
+  it('a two-word header like «اسم الطالب» is not a student', () => {
+    const r = [['ت', 'اسم الطالب', 'الدرجة'], [1, 'أحمد علي', 50], [2, 'علي حسن', 60], [3, 'زيد كريم', 70]];
+    const l = detectLayout(r)!;
+    expect(l.headerRow).toBe(0);
+    expect(matchSheet(r, l, [st('1', 'أحمد علي')]).map((x) => x.name)).toEqual(['أحمد علي', 'علي حسن', 'زيد كريم']);
+    expect(detectLayout([['الاسم الثلاثي', 'د'], ['أحمد علي حسين', 5]])!.headerRow).toBe(0);
+  });
 });

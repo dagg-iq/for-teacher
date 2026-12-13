@@ -13,7 +13,10 @@ export interface SheetLayout {
   numeric: { col: number; title: string }[];
 }
 
-const isArabicName = (v: Cell) => typeof v === 'string' && /[؀-ۿ]/.test(v) && v.trim().split(/\s+/).length >= 2 && v.length <= 60;
+/** عناوين الجداول الشائعة: «اسم الطالب»، «الاسم الثلاثي»… ليست أسماء طلاب */
+const HEADER_WORDS = /^(ال)?(اسم|أسماء|اسماء|الاسم|طالب|طالبة|طلاب|طالبات|الطالب|الطالبة|الطلاب|الطالبات|ثلاثي|الثلاثي|رباعي|الرباعي|الكامل|التلميذ|تلميذ|ت|تسلسل|التسلسل|الرقم|رقم|و|أو|او|\/)$/;
+const isHeaderText = (v: string) => { const w = v.trim().replace(/[ـ:.\-]/g, ' ').split(/\s+/).filter(Boolean); return w.length > 0 && w.every((x) => HEADER_WORDS.test(x)); };
+const isArabicName = (v: Cell) => typeof v === 'string' && /[؀-ۿ]/.test(v) && v.trim().split(/\s+/).length >= 2 && v.length <= 60 && !isHeaderText(v);
 const num = (v: Cell): number | null => (typeof v === 'number' ? v : typeof v === 'string' ? parseNumber(v) : null);
 
 export function detectLayout(rows: Cell[][]): SheetLayout | null {

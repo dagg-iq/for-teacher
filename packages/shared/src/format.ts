@@ -44,8 +44,10 @@ export function parseNumber(input: string): number | null {
   const normalized = input
     .trim()
     .replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)))
-    .replace(/[٫,]/g, '.');
-  if (!normalized) return null;
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٫,،]/g, '.');
+  // رقم عشري عادي فقط: لا 0x10 ولا 1e2 ولا «Infinity»
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(normalized)) return null;
   const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
 }
