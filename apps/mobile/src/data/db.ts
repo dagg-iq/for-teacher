@@ -5,7 +5,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  DEFAULT_TIMETABLE, SYNC_TABLES, uuid,
+  DEFAULT_TIMETABLE, NEW_TABLES, SYNC_TABLES, usesNewColumns, uuid,
   type Base, type TableName, type TableRow, type TeacherProfile, type TimetableConfig,
 } from '@nahj/shared';
 import { useMemo, useSyncExternalStore } from 'react';
@@ -483,12 +483,43 @@ export function removeColumn(bookId: string, columnId: string, columns: TableRow
   return n;
 }
 
-/** حذف ناعم مع حذف ما يتبعه */
-export function remove(t: TableName, id: string) {
+/** حال سجلات قبل تعديل أو حذف (before فارغ = لم يكن موجوداً) — لزر «تراجع» */
+export type Snapshot = { t: TableName; id: string; before?: Base }[];
+
+/** يلتقط سجلات قبل تعديلها دفعة واحدة */
+export function capture(t: TableName, ids: string[]): Snapshot {
+  return ids.map((id) => ({ t, id, before: state.tables[t].get(id) as Base | undefined }));
+}
+
+/**
+ * يعيد السجلات كما كانت. يُختم بوقت الآن كي يغلب الحذفَ أو التعديل حتى لو سبق أن رُفع للخادم.
+ * ما لم يكن موجوداً يُحذف حذفاً ناعماً.
+ */
+export function restore(snap: Snapshot) {
   const ts = nowIso();
+  for (const { t, id, before } of snap) {
+    if (before) touch(t, { ...before, updated_at: ts });
+    else {
+      const cur = state.tables[t].get(id) as Base | undefined;
+      if (cur && !cur.deleted) touch(t, { ...cur, deleted: true, updated_at: ts });
+    }
+  }
+  changed();
+}
+
+/** حذف ناعم مع حذف ما يتبعه — يُرجع لقطة للتراجع */
+export function remove(t: TableName, id: string): Snapshot {
+  return removeMany(t, [id]);
+}
+
+/** حذف عدة سجلات مع ما يتبعها في عملية واحدة (وتراجع واحد) */
+export function removeMany(t: TableName, ids: string[]): Snapshot {
+  const ts = nowIso();
+  const snap: Snapshot = [];
   const kill = (tt: TableName, rid: string) => {
     const cur = state.tables[tt].get(rid) as Base | undefined;
     if (!cur || cur.deleted) return;
+    snap.push({ t: tt, id: rid, before: cur });
     touch(tt, { ...cur, deleted: true, updated_at: ts });
   };
   const cascade = (tt: TableName, rid: string) => {
@@ -499,19 +530,30 @@ export function remove(t: TableName, id: string) {
     } else if (tt === 'sections') {
       for (const s of state.tables.students.values()) if (s.section_id === rid && !s.deleted) cascade('students', s.id);
       for (const b of state.tables.gradebooks.values()) if (b.section_id === rid && !b.deleted) cascade('gradebooks', b.id);
+      for (const a of state.tables.activities.values()) if (a.section_id === rid && !a.deleted) cascade('activities', a.id);
       for (const a of state.tables.attendance.values()) if (a.section_id === rid && !a.deleted) kill('attendance', a.id);
+      for (const p of state.tables.points.values()) if (p.section_id === rid && !p.deleted) kill('points', p.id);
       for (const s of state.tables.slots.values()) if (s.section_id === rid && !s.deleted) kill('slots', s.id);
-      for (const k of state.tables.tasks.values()) if (k.section_id === rid && !k.deleted) touch('tasks', { ...k, section_id: null, updated_at: ts } as Base);
+      for (const k of state.tables.tasks.values()) {
+        if (k.section_id !== rid || k.deleted) continue;
+        snap.push({ t: 'tasks', id: k.id, before: k });
+        touch('tasks', { ...k, section_id: null, updated_at: ts } as Base);
+      }
     } else if (tt === 'students') {
       for (const g of state.tables.grades.values()) if (g.student_id === rid && !g.deleted) kill('grades', g.id);
       for (const a of state.tables.attendance.values()) if (a.student_id === rid && !a.deleted) kill('attendance', a.id);
       for (const n of state.tables.student_notes.values()) if (n.student_id === rid && !n.deleted) kill('student_notes', n.id);
+      for (const m of state.tables.activity_marks.values()) if (m.student_id === rid && !m.deleted) kill('activity_marks', m.id);
+      for (const p of state.tables.points.values()) if (p.student_id === rid && !p.deleted) kill('points', p.id);
     } else if (tt === 'gradebooks') {
       for (const g of state.tables.grades.values()) if (g.gradebook_id === rid && !g.deleted) kill('grades', g.id);
+    } else if (tt === 'activities') {
+      for (const m of state.tables.activity_marks.values()) if (m.activity_id === rid && !m.deleted) kill('activity_marks', m.id);
     }
   };
-  cascade(t, id);
+  for (const id of ids) cascade(t, id);
   changed();
+  return snap;
 }
 
 // ------------------------------------------------------------------ الإعدادات
@@ -583,7 +625,8 @@ export const syncState = {
     for (const r of rows) {
       const cur = m.get(r.id);
       if (!cur || Date.parse(r.updated_at) > Date.parse(cur.updated_at)) {
-        m.set(r.id, r);
+        // دمج لا استبدال: خادم لم يُرقَّ بعد لا يرسل الأعمدة الجديدة (المادة)، فلا تُمسح من الجهاز
+        m.set(r.id, cur ? { ...cur, ...r } : r);
         state.dirty[t].delete(r.id);
         ids.push(r.id);
         n++;
@@ -609,6 +652,17 @@ export const syncState = {
     schedulePersist();
     emit();
     return true;
+  },
+  /** بعد ترقية الخادم: يُرفع ما كان على الجهاز فقط (الجداول الجديدة، والسجلات التي تحمل مادة) */
+  markNewSchemaDirty() {
+    for (const t of SYNC_TABLES) {
+      const isNew = NEW_TABLES.includes(t);
+      const ids: string[] = [];
+      for (const row of (state.tables[t] as Map<string, Base>).values()) if (isNew || usesNewColumns(t, row)) ids.push(row.id);
+      if (!ids.length) continue;
+      for (const id of ids) state.dirty[t].add(id);
+      schedulePersist(t, ids);
+    }
   },
   /** يعلّم كل البيانات «بحاجة لرفع» (أول دخول بحساب جديد) */
   markAllDirty() {

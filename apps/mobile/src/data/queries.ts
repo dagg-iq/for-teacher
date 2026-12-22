@@ -1,6 +1,6 @@
 /** استعلامات جاهزة فوق قاعدة البيانات المحلية */
 import {
-  buildSheet, columnStats, compareArabic, gradeId, isoDay,
+  buildSheet, columnStats, compareArabic, gradeId, isoDay, normSubject, sameSubject, sectionSubjects, subjectName,
   type Attendance, type Gradebook, type GradeColumn, type SchoolClass, type Section, type SheetRow, type Student,
 } from '@nahj/shared';
 import { all, get, getSettings, onAnyChange, setPrefs, where } from './db';
@@ -83,14 +83,63 @@ export function sectionClass(sectionId: string | null | undefined): SchoolClass 
   return s ? get('classes', s.class_id) : undefined;
 }
 
-export function gradebooksOf(sectionId?: string): Gradebook[] {
-  return where('gradebooks', (b) => !sectionId || b.section_id === sectionId)
+// ------------------------------------------------------------------ المواد
+// المواد المستعملة فعلاً في كل شعبة، تُجمع بمرور واحد وتُحفظ حتى أي تعديل
+let usedCache: Map<string, Set<string | null>> | null = null;
+const subjectsCache = new Map<string, string[]>();
+onAnyChange(() => { usedCache = null; subjectsCache.clear(); });
+
+function usedSubjects(sectionId: string): (string | null)[] {
+  if (!usedCache) {
+    const m = new Map<string, Set<string | null>>();
+    const add = (r: { section_id?: string | null; subject?: string | null }) => {
+      if (!r.section_id) return;
+      const set = m.get(r.section_id) ?? new Set<string | null>();
+      set.add(r.subject ?? null);
+      m.set(r.section_id, set);
+    };
+    // (النقاط لا تُعدّ: طالب منقول بنقاط مادة أخرى لا يضيف مادة إلى شعبته الجديدة)
+    all('gradebooks').forEach(add); all('slots').forEach(add); all('activities').forEach(add);
+    usedCache = m;
+  }
+  return [...(usedCache.get(sectionId) ?? [])];
+}
+
+/** مواد الشعبة بترتيب صفها */
+export function subjectsOf(sectionId: string): string[] {
+  const hit = subjectsCache.get(sectionId);
+  if (hit) return hit;
+  const list = sectionSubjects(sectionClass(sectionId), get('sections', sectionId), usedSubjects(sectionId));
+  subjectsCache.set(sectionId, list);
+  return list;
+}
+
+/** أكثر من مادة؟ (بمادة واحدة لا يظهر أي شيء عن المواد في الواجهة) */
+export const hasSubjects = (sectionId: string | null | undefined) => !!sectionId && subjectsOf(sectionId).length > 1;
+
+/** اسم مادة سجل أو حصة أو نشاط (الفارغ = المادة الأساسية للصف) */
+export function subjectOf(row: { section_id?: string | null; subject?: string | null }): string {
+  return subjectName(sectionClass(row.section_id), row.subject);
+}
+
+/** «الرابع العلمي / أ — الفيزياء» إن كانت للشعبة أكثر من مادة */
+export function sectionSubjectLabel(row: { section_id?: string | null; subject?: string | null }, short = false): string {
+  const label = sectionLabel(row.section_id, short);
+  const name = subjectOf(row);
+  return label && name && hasSubjects(row.section_id) ? `${label} — ${name}` : label;
+}
+
+const inSubject = (row: { section_id?: string | null; subject?: string | null }, subject?: string) => subject === undefined || sameSubject(subjectOf(row), subject);
+
+export function gradebooksOf(sectionId?: string, subject?: string): Gradebook[] {
+  return where('gradebooks', (b) => (!sectionId || b.section_id === sectionId) && inSubject(b, subject))
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updated_at.localeCompare(a.updated_at));
 }
 
 /** سجلات شعبة مرتبة: سجلات السنة بترتيبها (الشهر الأول … السعي السنوي) ثم السجلات المخصصة */
-export function booksOfSection(sectionId: string, archived = false) {
-  const books = where('gradebooks', (b) => b.section_id === sectionId && !!b.archived === archived);
+/** subject: سجلات مادة واحدة (بلا تحديد = كل المواد) */
+export function booksOfSection(sectionId: string, archived = false, subject?: string) {
+  const books = where('gradebooks', (b) => b.section_id === sectionId && !!b.archived === archived && inSubject(b, subject));
   const groups = new Map<string, Gradebook[]>();
   const loose: Gradebook[] = [];
   for (const b of books) {
@@ -287,7 +336,7 @@ export function dashboard() {
     if (st) last = { ...st, book: lastBook };
   }
   // يحتاجون متابعة: لكل طالب آخر مرحلة في السنة ظهرت له فيها نتيجة (بترتيب السنة: الأشهر، السعي، النصف… السنوي)؛
-  // راسب فيها = يحتاج متابعة. (لا نعدّ الرسوب في كل سجل: الراسب في الشهر الأول ليس «راسباً في ٥»)
+  // راسب فيها = يحتاج متابعة. لكل مادة على حدة: النجاح في مادة لا يخفي الرسوب في الأخرى. (لا نعدّ الرسوب في كل سجل: الراسب في الشهر الأول ليس «راسباً في ٥»)
   const latest = new Map<string, { student: Student; book: Gradebook; pass: boolean; score: number; value: number | null }>();
   let pass = 0;
   let graded = 0;
@@ -296,11 +345,13 @@ export function dashboard() {
     if (!dec) continue;
     const rows = sheetOf(b);
     const score = b.group_id ? (b.ord ?? 0) : 0;
+    const subj = normSubject(subjectOf(b));
     for (const r of rows) {
       if (!r.verdict) continue;
-      const cur = latest.get(r.student.id);
+      const key = `${r.student.id}|${subj}`;
+      const cur = latest.get(key);
       if (!cur || score > cur.score || (score === cur.score && b.updated_at > cur.book.updated_at)) {
-        latest.set(r.student.id, { student: r.student, book: b, pass: r.verdict.pass, score, value: r.values[dec.id] });
+        latest.set(key, { student: r.student, book: b, pass: r.verdict.pass, score, value: r.values[dec.id] });
       }
     }
   }
@@ -318,7 +369,7 @@ export function dashboard() {
     graded,
     last,
     weak: weak.slice(0, 6),
-    weakCount: weak.length,
+    weakCount: new Set(weak.map((x) => x.student.id)).size,
     absentToday: attendanceToday.filter((a) => a.status === 'absent').length,
     /** عدد الشعب التي سُجّل حضورها اليوم (صفر = لم يُسجَّل بعد، لا «لا غياب») */
     takenToday: new Set(attendanceToday.map((a) => a.section_id)).size,
@@ -329,15 +380,15 @@ export function dashboard() {
 }
 
 /** عنوان الحصة في الجدول، أو null إن كانت شعبتها محذوفة (فلا تظهر في الويدجت ولا التذكير) */
-export function slotTitle(slot: { section_id?: string | null; label?: string | null }, short = true): string | null {
-  if (slot.section_id) return sectionLabel(slot.section_id, short) || null;
+export function slotTitle(slot: { section_id?: string | null; label?: string | null; subject?: string | null }, short = true): string | null {
+  if (slot.section_id) return sectionSubjectLabel(slot, short) || null;
   return slot.label?.trim() || null;
 }
 
 // ------------------------------------------------------------------ التقارير
 /** تقرير شعبة: إحصاء كل سجل بترتيب السنة، والراسبون، والسجل الشامل لكل طالب، والغياب */
-export function sectionReport(sectionId: string) {
-  const { sets, loose } = booksOfSection(sectionId);
+export function sectionReport(sectionId: string, subject?: string) {
+  const { sets, loose } = booksOfSection(sectionId, false, subject);
   const books = [...sets.flatMap((x) => x.books), ...loose];
   const students = studentsOf(sectionId);
   const stages = books.map((book) => {

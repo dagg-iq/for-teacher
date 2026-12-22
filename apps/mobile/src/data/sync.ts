@@ -4,7 +4,7 @@
  * يعمل عند فتح التطبيق، وعند العودة إليه، وبعد كل تعديل بثوانٍ، ويدوياً من «الحساب».
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { chunk, fromServerRow, SYNC_TABLES, toServerRow, type Base, type TableName, type TableRow } from '@nahj/shared';
+import { chunk, fromServerRow, isMissingSchema, NEW_TABLES, splitByNewColumns, SYNC_TABLES, toServerRow, type Base, type TableName, type TableRow } from '@nahj/shared';
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { SYNC_BACKEND } from '@/lib/config';
@@ -16,7 +16,9 @@ import { getSettings, onBeforeWipe, onLocalChange, syncState } from './db';
 
 export type AccountStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 /** waiting: الحساب لم يُفعّله المدير بعد (أو موقوف) — البيانات تبقى على الجهاز حتى التفعيل */
-export type SyncStatus = { state: 'off' | 'idle' | 'syncing' | 'error' | 'waiting' | 'offline'; lastSync: string | null; error?: string; pending: number; account?: AccountStatus };
+export type SyncStatus = { state: 'off' | 'idle' | 'syncing' | 'error' | 'waiting' | 'offline'; lastSync: string | null; error?: string; pending: number; account?: AccountStatus;
+  /** الخادم أقدم من التطبيق: النشاطات والمواد الإضافية تبقى على الجهاز وتُرفع وحدها بعد ترقيته */
+  legacy?: boolean };
 
 let status: SyncStatus = { state: isConfigured ? 'idle' : 'off', lastSync: null, pending: 0 };
 const listeners = new Set<() => void>();
@@ -67,6 +69,11 @@ async function run() {
       return;
     }
     set({ account });
+    // هل رُقّيت قاعدة البيانات إلى مخطط هذه النسخة؟ (التطبيق والخادم يُنشران كلٌّ على حدة)
+    const legacy = !(await modernServer(uid, alive));
+    alive();
+    set({ legacy });
+    const tables = legacy ? SYNC_TABLES.filter((t) => !NEW_TABLES.includes(t)) : SYNC_TABLES;
     const cursor: Record<string, string> = JSON.parse((await AsyncStorage.getItem(`${CURSOR}.${uid}`)) || '{}');
 
     // ١) الإعدادات
@@ -79,14 +86,14 @@ async function run() {
 
     // ٢) الرفع: الآباء قبل الأبناء. صفّ يرفضه الخادم لا يوقف البقية: يُعزل ويبقى «بحاجة لرفع» ويُبلَّغ عنه
     const rejected: { table: TableName; count: number; msg: string }[] = [];
-    for (const t of SYNC_TABLES) {
+    for (const t of tables) {
       const ids = syncState.dirtyIds(t);
       if (!ids.length) continue;
       for (const part of chunk(ids, 400)) {
-        const rows = syncState.rowsByIds(t, part);
-        if (!rows.length) continue;
-        const bad = await pushIsolating(t, rows, uid, alive);
-        if (bad.length) rejected.push({ table: t, count: bad.length, msg: bad[0].msg });
+        for (const rows of splitByNewColumns(t, syncState.rowsByIds(t, part) as Base[])) {
+          const bad = await pushIsolating(t, rows, uid, alive, legacy);
+          if (bad.length) rejected.push({ table: t, count: bad.length, msg: bad[0].msg });
+        }
       }
     }
 
@@ -95,7 +102,7 @@ async function run() {
     alive();
     if (sRow) syncState.applyRemoteSettings(sRow as never);
 
-    for (const t of SYNC_TABLES) {
+    for (const t of tables) {
       let since = cursor[t] ?? '1970-01-01T00:00:00Z';
       for (let page = 0; page < 50; page++) {
         // الصفحة الأولى تتداخل ١٠ ثوانٍ مع السحب السابق (معاملات انتهت متأخرة) — الدمج لا يتأثر بالتكرار
@@ -137,7 +144,31 @@ const TABLE_LABEL: Record<TableName, string> = {
   classes: 'الصفوف', sections: 'الشعب', students: 'الطلاب', gradebooks: 'السجلات', grades: 'الدرجات',
   attendance: 'الحضور', slots: 'الجدول', tasks: 'المهام', lesson_plans: 'التحضير', student_notes: 'الملاحظات',
   exams: 'أوراق الأسئلة', bank_items: 'بنك الأسئلة',
+  activities: 'النشاطات', activity_marks: 'درجات النشاطات', points: 'نقاط المشاركة',
 };
+
+/**
+ * يفحص مرة واحدة لكل حساب أن الخادم يعرف جداول النشاطات. قبل الترقية: وضع قديم (تُزامَن البيانات القديمة كالمعتاد).
+ * عند أول نجاح: يُعلَّم «بحاجة لرفع» كل ما بقي على الجهاز فقط. لا نُبقي الصفوف معلّقة في الوضع القديم،
+ * وإلا دارت المزامنة على نفسها (رفع ← إشعار فوري ← رفع…).
+ */
+const SCHEMA = 'nahj.sync.schema12';
+async function modernServer(uid: string, alive: () => void): Promise<boolean> {
+  const key = `${SCHEMA}.${uid}`;
+  if ((await AsyncStorage.getItem(key)) !== '1') {
+    try {
+      await backend.pull('activities', new Date().toISOString(), 1);
+    } catch (e) {
+      if (isMissingSchema(e)) return false;
+      throw e;
+    }
+    alive();
+    syncState.markNewSchemaDirty();
+    await AsyncStorage.setItem(key, '1');
+  }
+  openNewTables?.();
+  return true;
+}
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e));
 const isNetwork = (e: unknown) => /fetch|network|timeout|abort/i.test(errText(e));
@@ -146,9 +177,9 @@ const isNetwork = (e: unknown) => /fetch|network|timeout|abort/i.test(errText(e)
  * يرفع دفعة؛ إن رفضها الخادم يقسمها نصفين حتى يجد الصفوف المرفوضة بعينها، فتُرفع البقية.
  * أخطاء الشبكة لا تُقسَّم (تُرمى لتتوقف المزامنة وتعاد لاحقاً).
  */
-async function pushIsolating(t: TableName, rows: Base[], uid: string, alive: () => void): Promise<{ id: string; msg: string }[]> {
+async function pushIsolating(t: TableName, rows: Base[], uid: string, alive: () => void, legacy = false): Promise<{ id: string; msg: string }[]> {
   try {
-    await backend.push(t, rows.map((r) => toServerRow(r, uid, t)));
+    await backend.push(t, rows.map((r) => toServerRow(r, uid, t, { legacy })));
     alive();
     syncState.markClean(t, rows);
     return [];
@@ -162,7 +193,7 @@ async function pushIsolating(t: TableName, rows: Base[], uid: string, alive: () 
       return [{ id: rows[0].id, msg: errText(e) }];
     }
     const mid = Math.ceil(rows.length / 2);
-    return [...await pushIsolating(t, rows.slice(0, mid), uid, alive), ...await pushIsolating(t, rows.slice(mid), uid, alive)];
+    return [...await pushIsolating(t, rows.slice(0, mid), uid, alive, legacy), ...await pushIsolating(t, rows.slice(mid), uid, alive, legacy)];
   }
 }
 
@@ -207,6 +238,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
  * مزامنة فورية: أي تغيّر على الخادم في بيانات هذا المدرّس (من جهاز آخر) يُطلق سحباً خلال ثانيتين.
  * يحترم RLS (لا تصل إلا صفوف المدرّس نفسه). بلا اتصال مباشر: تبقى المزامنة الدورية وعند فتح التطبيق.
  */
+let openNewTables: (() => void) | null = null;
 function listenLive(uid: string): () => void {
   if (SYNC_BACKEND !== 'supabase') return () => {};
   let t: ReturnType<typeof setTimeout> | null = null;
@@ -214,17 +246,22 @@ function listenLive(uid: string): () => void {
     if (t) clearTimeout(t);
     t = setTimeout(() => { syncNow(); }, 2000);
   };
-  let ch = supabase.channel(`nahj-sync-${uid}`);
-  for (const table of [...SYNC_TABLES, 'teacher_settings']) {
-    ch = ch.on('postgres_changes' as never, { event: '*', schema: 'public', table, filter: `owner_id=eq.${uid}` } as never, poke as never);
-  }
-  ch.subscribe();
+  const open = (name: string, tables: readonly string[]) => {
+    let ch = supabase.channel(name);
+    for (const table of tables) ch = ch.on('postgres_changes' as never, { event: '*', schema: 'public', table, filter: `owner_id=eq.${uid}` } as never, poke as never);
+    ch.subscribe();
+    return ch;
+  };
+  const channels = [open(`nahj-sync-${uid}`, [...SYNC_TABLES.filter((t) => !NEW_TABLES.includes(t)), 'teacher_settings'])];
+  // جداول النشاطات في قناة ثانية تُفتح بعد التأكد من وجودها: جدول ناقص قد يُسقط القناة كلها
+  openNewTables = () => { openNewTables = null; channels.push(open(`nahj-sync2-${uid}`, NEW_TABLES)); };
   // على الحاسوب: الرجوع لنافذة التطبيق يزامن فوراً
   const onFocus = () => { syncNow(); };
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', onFocus);
   return () => {
     if (t) clearTimeout(t);
-    supabase.removeChannel(ch).catch(() => {});
+    openNewTables = null;
+    for (const ch of channels) supabase.removeChannel(ch).catch(() => {});
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus);
   };
 }
@@ -236,6 +273,7 @@ export function startSync(uid: string | null): () => void {
   if (!isConfigured) return () => {};
   if (!uid) { set({ state: 'idle', account: undefined }); return () => {}; }
   AsyncStorage.getItem(LAST).then((v) => v && set({ lastSync: v })).catch(() => {});
+  const offLive = listenLive(uid);
   syncNow();
   const offChange = onLocalChange(() => {
     set({});
@@ -244,7 +282,6 @@ export function startSync(uid: string | null): () => void {
   });
   const sub = AppState.addEventListener('change', (s) => { if (s === 'active') syncNow(); });
   const interval = setInterval(() => { syncNow(); }, 5 * 60 * 1000);
-  const offLive = listenLive(uid);
   // عودة الإنترنت: رفع ما تغيّر بلا اتصال فوراً
   const offNet = onConnectivity((on) => { if (on) syncNow(); });
   return () => {
