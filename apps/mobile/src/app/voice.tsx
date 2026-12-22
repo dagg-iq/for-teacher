@@ -13,10 +13,11 @@ import { Icon } from '@/components/icon';
 import { Pill, ToggleRow } from '@/components/kit';
 import { PressScale, tap } from '@/components/motion';
 import { Sheet } from '@/components/sheet';
+import { SubjectBar, useSubject } from '@/components/subject-bar';
 import { Button, Card, Chip, Empty, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
 import { get, setPrefs, useQuery, useSettings } from '@/data/db';
 import { getGrade, setGrade } from '@/data/grades';
-import { allSections, gradebooksOf, sectionLabel, studentsOf } from '@/data/queries';
+import { allSections, gradebooksOf, sectionLabel, studentsOf, subjectOf } from '@/data/queries';
 import { pickEngine, speechAvailable, useRecognizer } from '@/lib/speech';
 import { IS_DESKTOP } from '@/lib/config';
 import { listMics, WHISPER_MODELS } from '@/lib/whisper';
@@ -45,11 +46,12 @@ interface Done {
 type Notice = { tone: 'bad' | 'warn' | 'info'; text: string } | null;
 
 export default function Voice() {
-  const params = useLocalSearchParams<{ section?: string; book?: string; column?: string }>();
+  const params = useLocalSearchParams<{ section?: string; subject?: string; book?: string; column?: string }>();
   const presetBook = params.book ? get('gradebooks', params.book) : undefined;
   const [sectionId, setSectionId] = useState<string | null>(presetBook?.section_id ?? params.section ?? null);
   const [bookId, setBookId] = useState<string | null>(presetBook?.id ?? null);
   const [columnId, setColumnId] = useState<string | null>(params.column ?? presetBook?.columns.find((c) => c.kind === 'input')?.id ?? null);
+  const sub = useSubject(sectionId, presetBook ? subjectOf(presetBook) : params.subject);
   const [mode, setMode] = useState<Mode>('ordered');
   const [started, setStarted] = useState(false);
 
@@ -58,7 +60,7 @@ export default function Voice() {
 
   if (!started || !book || !column || !sectionId) {
     return (
-      <Setup sectionId={sectionId} bookId={bookId} columnId={columnId} mode={mode}
+      <Setup sectionId={sectionId} subjects={sub.subjects} subject={sub.subject} onSubject={(s) => { sub.setSubject(s); setBookId(null); setColumnId(null); }} bookId={bookId} columnId={columnId} mode={mode}
         onSection={(s) => { setSectionId(s); setBookId(null); setColumnId(null); }}
         onBook={(b) => { setBookId(b); const bk = get('gradebooks', b); const first = bk?.columns.find((c) => c.kind === 'input'); setColumnId(first?.id ?? null); }}
         onColumn={setColumnId} onMode={setMode}
@@ -69,15 +71,15 @@ export default function Voice() {
 }
 
 // ------------------------------------------------------------------ الإعداد
-function Setup({ sectionId, bookId, columnId, mode, onSection, onBook, onColumn, onMode, onStart }: {
-  sectionId: string | null; bookId: string | null; columnId: string | null; mode: Mode;
+function Setup({ sectionId, subjects, subject, onSubject, bookId, columnId, mode, onSection, onBook, onColumn, onMode, onStart }: {
+  sectionId: string | null; subjects: string[]; subject: string; onSubject: (s: string) => void; bookId: string | null; columnId: string | null; mode: Mode;
   onSection: (s: string) => void; onBook: (b: string) => void; onColumn: (c: string) => void; onMode: (m: Mode) => void; onStart: () => void;
 }) {
   const { c } = useTheme();
   const sections = useQuery(() => allSections());
   // السجلات التي فيها أعمدة إدخال فقط (السعي محسوب لا يُدخل)، بترتيب السنة
-  const books = useQuery(() => (sectionId ? gradebooksOf(sectionId).filter((b) => !b.archived && b.columns.some((x) => x.kind === 'input'))
-    .sort((a, b) => (a.group_id && b.group_id ? (a.ord ?? 0) - (b.ord ?? 0) : 0)) : []), [sectionId]);
+  const books = useQuery(() => (sectionId ? gradebooksOf(sectionId, subjects.length > 1 ? subject : undefined).filter((b) => !b.archived && b.columns.some((x) => x.kind === 'input'))
+    .sort((a, b) => (a.group_id && b.group_id ? (a.ord ?? 0) - (b.ord ?? 0) : 0)) : []), [sectionId, subject, subjects.length]);
   const book = books.find((b) => b.id === bookId);
   const inputs = book?.columns.filter((x) => x.kind === 'input') ?? [];
   const n = sectionId ? studentsOf(sectionId).length : 0;
@@ -92,6 +94,7 @@ function Setup({ sectionId, bookId, columnId, mode, onSection, onBook, onColumn,
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {sections.map((s) => <Chip key={s.id} label={sectionLabel(s.id, true)} active={s.id === sectionId} onPress={() => onSection(s.id)} />)}
             </View>
+            <SubjectBar subjects={subjects} subject={subject} onChange={onSubject} label />
           </Step>
           {sectionId ? (
             <Step n={2} title="السجل">
@@ -100,7 +103,7 @@ function Setup({ sectionId, bookId, columnId, mode, onSection, onBook, onColumn,
                   {books.map((b) => <Chip key={b.id} label={books.filter((x) => x.title === b.title).length > 1 && b.year ? `${b.title} (${b.year})` : b.title} active={b.id === bookId} onPress={() => onBook(b.id)} />)}
                 </View>
               ) : (
-                <Button title="أنشئ سجلاً لهذه الشعبة" icon="plus" small variant="secondary" onPress={() => router.push(`/book/new?section=${sectionId}`)} />
+                <Button title="أنشئ سجلاً لهذه الشعبة" icon="plus" small variant="secondary" onPress={() => router.push(`/book/new?section=${sectionId}${subjects.length > 1 ? `&subject=${encodeURIComponent(subject)}` : ''}`)} />
               )}
             </Step>
           ) : null}

@@ -21,11 +21,12 @@ import { Icon } from '@/components/icon';
 import { KeyboardView, PressScale } from '@/components/motion';
 import { Sheet, SheetItem } from '@/components/sheet';
 import { Button, Empty, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
-import { insert, remove, update, where } from '@/data/db';
+import { insert, update, where } from '@/data/db';
 import { Alert } from '@/lib/dialog';
 import { createGradebookFromExam, exportExamWord } from '@/lib/exam-output';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { removeWithUndo } from '@/lib/undo';
 
 type Tab = 'edit' | 'paper' | 'summary';
 
@@ -303,7 +304,7 @@ export default function ExamEditor() {
         }} />
         <SheetItem icon="check" label={row.status === 'ready' ? 'إرجاعها مسودة' : 'وسمها «جاهزة»'} onPress={() => { setMenu(false); save(); update('exams', id, { status: row.status === 'ready' ? 'draft' : 'ready' } as never); }} />
         <SheetItem icon="trash" label="حذف الورقة" danger onPress={() => { setMenu(false); Alert.alert('حذف الورقة؟', 'تُحذف الورقة بكل أسئلتها.', [
-          { text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => { remove('exams', id); router.back(); } },
+          { text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => { removeWithUndo('exams', id, 'حُذفت الورقة'); router.back(); } },
         ]); }} />
       </Sheet>
     </View>

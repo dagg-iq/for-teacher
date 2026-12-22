@@ -5,9 +5,11 @@ import { ScrollView, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { Pill, Ring } from '@/components/kit';
 import { PressScale } from '@/components/motion';
-import { Button, Card, Chip, Empty, Header, Row, Screen, T } from '@/components/ui';
+import { SubjectBar, useSubject } from '@/components/subject-bar';
+import { Button, Card, Chip, Empty, Header, ProgressBar, Row, Screen, T } from '@/components/ui';
 import { getLocal, setLocal, useQuery, useSettings } from '@/data/db';
-import { allSections, sectionLabel, sectionReport } from '@/data/queries';
+import { sectionActivity } from '@/data/activities';
+import { allSections, compareSections, sectionLabel, sectionReport } from '@/data/queries';
 import { exportSectionReportXlsx } from '@/lib/export';
 import { useWide } from '@/lib/hooks';
 import { useTheme } from '@/lib/theme';
@@ -15,13 +17,15 @@ import { toast } from '@/lib/toast';
 
 /** تقرير كل شعبة: نتيجة كل سجل بترتيب السنة، الراسبون، الدرجات الحرجة، والغياب — مع Excel وPDF */
 export default function Reports() {
-  const params = useLocalSearchParams<{ section?: string }>();
+  const params = useLocalSearchParams<{ section?: string; subject?: string }>();
   const { c, tone } = useTheme();
   const wide = useWide();
   const sections = useQuery(() => allSections());
   const [sel, setSel] = useState<string | null>(params.section ?? getLocal('lastSection'));
   const current = sections.find((s) => s.id === sel) ?? sections[0];
-  const rep = useQuery(() => (current ? sectionReport(current.id) : null), [current?.id]);
+  const sub = useSubject(current?.id, params.section === current?.id ? params.subject : undefined);
+  const rep = useQuery(() => (current ? sectionReport(current.id, sub.filter) : null), [current?.id, sub.filter]);
+  const act = useQuery(() => (current ? sectionActivity(current.id, sub.filter) : null), [current?.id, sub.filter]);
   const choose = (id: string) => { setSel(id); setLocal('lastSection', id); };
   const run = (fn: () => Promise<void>) => fn().catch((e) => toast(e instanceof Error ? e.message : 'تعذّر', { tone: 'bad', icon: 'info' }));
 
@@ -32,12 +36,12 @@ export default function Reports() {
   const inSet = rep?.stages.filter((s) => s.book.group_id && enough(s.stats)) ?? [];
   const headline = (inSet.length ? inSet : rep?.stages.filter((s) => enough(s.stats)) ?? []).sort((a, b) => (a.book.ord ?? 0) - (b.book.ord ?? 0)).at(-1);
   const [allAbs, setAllAbs] = useState(false);
-  const empty = !rep || (!rep.stages.length && !rep.absences.length);
+  const empty = !rep || (!rep.stages.length && !rep.absences.length && (!act || act.empty));
   const pending = rep?.stages.filter((s) => s.critical) ?? [];
 
   return (
     <Screen wide={wide}>
-      <Header title="التقارير" subtitle={current ? sectionLabel(current.id) : undefined} />
+      <Header title="التقارير" subtitle={current ? `${sectionLabel(current.id)}${sub.multi ? ` — ${sub.subject}` : ''}` : undefined} />
       {!current || !rep ? (
         <Card><Empty icon="school" title="لا شعب بعد" action="إضافة صف" onAction={() => router.replace('/class/new')} /></Card>
       ) : (
@@ -45,13 +49,14 @@ export default function Reports() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {sections.map((s) => <Chip key={s.id} label={sectionLabel(s.id, true)} active={s.id === current.id} onPress={() => choose(s.id)} />)}
           </ScrollView>
+          <SubjectBar subjects={sub.subjects} subject={sub.subject} onChange={sub.setSubject} label />
           <Row gap={8}>
-            <Button title="Excel" icon="excel" small variant="secondary" style={{ flex: 1 }} disabled={empty} onPress={() => run(() => exportSectionReportXlsx(current.id))} />
-            <Button title="طباعة / PDF" icon="print" small style={{ flex: 1 }} disabled={empty} onPress={() => router.push(`/print?kind=report&id=${current.id}`)} />
+            <Button title="Excel" icon="excel" small variant="secondary" style={{ flex: 1 }} disabled={empty} onPress={() => run(() => exportSectionReportXlsx(current.id, sub.filter))} />
+            <Button title="طباعة / PDF" icon="print" small style={{ flex: 1 }} disabled={empty} onPress={() => router.push(`/print?kind=report&id=${current.id}${sub.query}`)} />
           </Row>
 
           {!rep.stages.length ? (
-            <Card><Empty icon="table" title="لا سجلات درجات لهذه الشعبة" body="أنشئ سجلات السنة من تبويب الدرجات، فيظهر التقرير هنا." action="فتح الدرجات" onAction={() => router.push({ pathname: '/grades', params: { section: current.id } })} /></Card>
+            <Card><Empty icon="table" title="لا سجلات درجات لهذه الشعبة" body="أنشئ سجلات السنة من تبويب الدرجات، فيظهر التقرير هنا." action="فتح الدرجات" onAction={() => router.push({ pathname: '/grades', params: { section: current.id, ...(sub.multi ? { subject: sub.subject } : {}) } })} /></Card>
           ) : (
             <>
               {headline?.stats ? (
@@ -123,28 +128,32 @@ export default function Reports() {
 
               <FailingList stages={rep.stages.filter((s) => s.failing.length)} />
 
-              {rep.absences.length ? (
-                <>
-                  <Row gap={8}><View style={{ width: 8, height: 8, backgroundColor: c.gold }} /><T weight="bold" size={16}>الغياب</T></Row>
-                  <Card style={{ paddingVertical: 4 }}>
-                    {(allAbs ? rep.absences : rep.absences.slice(0, 15)).map((a, i) => (
-                      <PressScale key={a.student.id} onPress={() => router.push(`/student/${a.student.id}`)} scaleTo={0.99}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
-                        <T size={14} weight="medium" style={{ flex: 1 }} fit>{a.student.name}</T>
-                        {a.absent ? <Pill small label={`غائب ${arDigits(a.absent)}`} tone={a.count >= alertAt ? 'bad' : 'warn'} /> : null}
-                        {a.late ? <Pill small label={`متأخر ${arDigits(a.late)}`} tone="neutral" /> : null}
-                      </PressScale>
-                    ))}
-                    {rep.absences.length > 15 ? (
-                      <PressScale onPress={() => setAllAbs(!allAbs)} style={{ paddingVertical: 12, alignItems: 'center', borderTopWidth: 1, borderTopColor: c.line }}>
-                        <T weight="bold" size={13} color={c.accent}>{allAbs ? 'عرض أقل' : `عرض الكل (${arDigits(rep.absences.length)})`}</T>
-                      </PressScale>
-                    ) : null}
-                  </Card>
-                </>
-              ) : null}
+              <CompareSections sectionId={current.id} subject={sub.filter} />
             </>
           )}
+
+          {act && !act.empty ? <ActivityCard act={act} href={`/activities?section=${current.id}${sub.query}&tab=totals`} /> : null}
+
+          {rep.absences.length ? (
+            <>
+              <Row gap={8}><View style={{ width: 8, height: 8, backgroundColor: c.gold }} /><T weight="bold" size={16}>الغياب</T></Row>
+              <Card style={{ paddingVertical: 4 }}>
+                {(allAbs ? rep.absences : rep.absences.slice(0, 15)).map((a, i) => (
+                  <PressScale key={a.student.id} onPress={() => router.push(`/student/${a.student.id}`)} scaleTo={0.99}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
+                    <T size={14} weight="medium" style={{ flex: 1 }} fit>{a.student.name}</T>
+                    {a.absent ? <Pill small label={`غائب ${arDigits(a.absent)}`} tone={a.count >= alertAt ? 'bad' : 'warn'} /> : null}
+                    {a.late ? <Pill small label={`متأخر ${arDigits(a.late)}`} tone="neutral" /> : null}
+                  </PressScale>
+                ))}
+                {rep.absences.length > 15 ? (
+                  <PressScale onPress={() => setAllAbs(!allAbs)} style={{ paddingVertical: 12, alignItems: 'center', borderTopWidth: 1, borderTopColor: c.line }}>
+                    <T weight="bold" size={13} color={c.accent}>{allAbs ? 'عرض أقل' : `عرض الكل (${arDigits(rep.absences.length)})`}</T>
+                  </PressScale>
+                ) : null}
+              </Card>
+            </>
+          ) : null}
         </>
       )}
     </Screen>
@@ -178,6 +187,60 @@ function FailingList({ stages }: { stages: ReturnType<typeof sectionReport>['sta
                 ))}
               </View>
             ) : null}
+          </View>
+        ))}
+      </Card>
+    </>
+  );
+}
+
+/** النشاطات والمشاركة: الأعلى مشاركةً، ومن لم يسلّم أكثر من نشاط */
+function ActivityCard({ act, href }: { act: ReturnType<typeof sectionActivity>; href: string }) {
+  const { c } = useTheme();
+  const best = act.rows.filter((r) => r.points.total > 0).sort((a, b) => b.points.total - a.points.total).slice(0, 5);
+  const late = act.rows.filter((r) => r.activities.missing >= 2).sort((a, b) => b.activities.missing - a.activities.missing);
+  const pcts = act.rows.flatMap((r) => (r.activities.pct == null ? [] : [r.activities.pct]));
+  return (
+    <>
+      <Row gap={8}><View style={{ width: 8, height: 8, backgroundColor: c.gold }} /><T weight="bold" size={16}>النشاطات والمشاركة</T></Row>
+      <Card onPress={() => router.push(href as never)} style={{ gap: 10 }}>
+        <T size={14}>{[act.list.length ? `النشاطات: ${arDigits(act.list.length)}` : '', pcts.length ? `المعدل ${formatPercent(pcts.reduce((a, b) => a + b, 0) / pcts.length)}` : '', act.points.length ? `نقاط مسجّلة: ${arDigits(act.points.length)}` : ''].filter(Boolean).join(' · ')}</T>
+        {best.length ? (
+          <View style={{ gap: 6 }}>
+            <T dim size={12} weight="bold">الأكثر مشاركة</T>
+            <Row gap={6} style={{ flexWrap: 'wrap' }}>{best.map((r) => <Pill key={r.student.id} small tone="good" label={`${r.student.name.split(' ').slice(0, 2).join(' ')}: ${formatScore(r.points.total)}`} />)}</Row>
+          </View>
+        ) : null}
+        {late.length ? (
+          <View style={{ gap: 6 }}>
+            <T dim size={12} weight="bold">لم يسلّموا نشاطين فأكثر</T>
+            <Row gap={6} style={{ flexWrap: 'wrap' }}>{late.map((r) => <Pill key={r.student.id} small tone="warn" label={`${r.student.name.split(' ').slice(0, 2).join(' ')}: ${arDigits(r.activities.missing)}`} />)}</Row>
+          </View>
+        ) : null}
+      </Card>
+    </>
+  );
+}
+
+/** مقارنة شعب الصف نفسه في كل مرحلة */
+function CompareSections({ sectionId, subject }: { sectionId: string; subject?: string }) {
+  const { c } = useTheme();
+  const stages = useQuery(() => compareSections(sectionId, subject), [sectionId, subject]);
+  if (!stages.length) return null;
+  return (
+    <>
+      <Row gap={8}><View style={{ width: 8, height: 8, backgroundColor: c.gold }} /><T weight="bold" size={16}>مقارنة شعب الصف</T></Row>
+      <Card style={{ gap: 14 }}>
+        {stages.map((st) => (
+          <View key={st.title} style={{ gap: 8 }}>
+            <T weight="bold" size={14}>{st.title}</T>
+            {st.rows.map((r) => (
+              <Row key={r.section.id} gap={10}>
+                <T size={13} weight={r.section.id === sectionId ? 'bold' : 'medium'} color={r.section.id === sectionId ? c.accent : c.ink} style={{ width: 64 }} lines={1}>شعبة {r.section.name}</T>
+                <View style={{ flex: 1 }}><ProgressBar value={(r.passRate ?? 0) / 100} color={r.section.id === sectionId ? c.accent : c.ink3} /></View>
+                <T dim size={12}>{`نجاح ${formatPercent(r.passRate ?? 0)} · معدل ${formatScore(r.avg)}`}</T>
+              </Row>
+            ))}
           </View>
         ))}
       </Card>

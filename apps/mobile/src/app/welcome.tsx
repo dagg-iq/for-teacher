@@ -1,4 +1,4 @@
-import { arDigits, COMMON_SUBJECTS, GOVERNORATES, schoolYear, type TeacherProfile } from '@nahj/shared';
+import { arDigits, COMMON_SUBJECTS, GOVERNORATES, sameSubject, teacherSubjects, type TeacherProfile } from '@nahj/shared';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
@@ -72,17 +72,26 @@ function ProfileForm({ onBack }: { onBack: () => void }) {
   const [name, setName] = useState(existing?.name ?? '');
   const [gender, setGender] = useState<'m' | 'f'>(existing?.gender ?? 'm');
   const [subject, setSubject] = useState(existing?.subject ?? '');
+  const [more, setMore] = useState<string[]>(existing?.subjects ?? []);
+  const [several, setSeveral] = useState(!!existing?.subjects?.length);
   const [school, setSchool] = useState(existing?.school ?? '');
   const [gov, setGov] = useState(existing?.governorate ?? 'بغداد');
   const [showAll, setShowAll] = useState(false);
 
   const ok = name.trim().length >= 2;
   const save = () => {
-    const profile: TeacherProfile = { name: name.trim(), gender, subject: subject.trim(), school: school.trim(), governorate: gov, };
+    const all = teacherSubjects({ subject, subjects: several ? more : [] });
+    const profile: TeacherProfile = { ...existing, name: name.trim(), gender, subject: all[0] ?? '', subjects: all.slice(1), school: school.trim(), governorate: gov };
     setSettings({ profile });
     router.replace('/');
   };
 
+  // مادة واحدة: الضغط يبدّل. أكثر من مادة: الضغط يضيف ويزيل، والأولى هي الأساسية
+  const pick = (s: string) => {
+    if (!several || !subject.trim()) { setSubject(s); return; }
+    if (sameSubject(subject, s)) { setSubject(more[0] ?? ''); setMore(more.slice(1)); return; }
+    setMore(more.includes(s) ? more.filter((x) => x !== s) : [...more, s]);
+  };
   const subjects = showAll ? COMMON_SUBJECTS : COMMON_SUBJECTS.slice(0, 8);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: c.bg }} keyboardShouldPersistTaps="handled"
@@ -103,10 +112,12 @@ function ProfileForm({ onBack }: { onBack: () => void }) {
       <View style={{ gap: 8 }}>
         <T weight="bold" size={14}>المادة</T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {subjects.map((s) => <Chip key={s} label={s} active={subject === s} onPress={() => setSubject(s)} />)}
+          {subjects.map((s) => <Chip key={s} label={s} active={subject === s || (several && more.includes(s))} onPress={() => pick(s)} />)}
           {!showAll ? <Chip label="المزيد…" onPress={() => setShowAll(true)} /> : null}
         </View>
         <Field value={subject} onChangeText={setSubject} placeholder="أو اكتب مادتك" />
+        <View style={{ flexDirection: 'row' }}><Chip small label={several ? 'مادة واحدة فقط' : 'أدرّس أكثر من مادة'} onPress={() => { setSeveral(!several); setMore([]); }} /></View>
+        {several ? <T dim size={12}>{more.length ? `موادك: ${[subject, ...more].filter(Boolean).join('، ')}` : 'اضغط كل المواد التي تدرّسها. الأولى هي الأساسية.'}</T> : null}
       </View>
       <Field label="المدرسة" value={school} onChangeText={setSchool} placeholder="مثال: إعدادية الرافدين للبنين" />
       <View style={{ gap: 8 }}>

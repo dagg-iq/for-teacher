@@ -10,13 +10,14 @@ import { Sheet, SheetItem } from '@/components/sheet';
 import { Button, Card, Chip, Empty, Field, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
 import { all, get, update, useQuery } from '@/data/db';
 import { copyBook, setGrade, setOverride } from '@/data/grades';
-import { allSections, linkLabel, sectionLabel, sheetOf } from '@/data/queries';
+import { moveBooksToSubject } from '@/data/subjects';
+import { allSections, hasSubjects, linkLabel, sectionLabel, sectionSubjectLabel, sheetOf, subjectOf, subjectsOf } from '@/data/queries';
 import { useWide } from '@/lib/hooks';
 import { Alert } from '@/lib/dialog';
 import { exportBookXlsx } from '@/lib/export';
 import { fonts, useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
-import { removeWithUndo } from '@/lib/undo';
+import { removeWithUndo, toastUndo } from '@/lib/undo';
 
 type Mode = 'entry' | 'table';
 
@@ -38,6 +39,7 @@ export default function BookScreen() {
   const [menu, setMenu] = useState(false);
   const [rename, setRename] = useState(false);
   const [copy, setCopy] = useState(false);
+  const [moveSubject, setMoveSubject] = useState(false);
   // السجل وصل متأخراً (مزامنة) أو حُذف العمود المختار: نختار أول عمود ناقص مرة واحدة
   useEffect(() => {
     if (!book || inputs.some((c) => c.id === col)) return;
@@ -65,7 +67,7 @@ export default function BookScreen() {
   return (
     <Screen wide={wide} padded={!showGrid || wide} style={showGrid && !wide ? { paddingHorizontal: 0 } : undefined}>
       <View style={{ paddingHorizontal: showGrid && !wide ? 20 : 0, gap: 12 }}>
-        <Header title={book.title} subtitle={sectionLabel(book.section_id)}
+        <Header title={book.title} subtitle={sectionSubjectLabel(book)}
           right={(
             <>
               {inputs.length ? <IconButton name="mic" label="إدخال صوتي" filled onPress={() => router.push(`/voice?book=${book.id}${activeCol ? `&column=${activeCol.id}` : ''}`)} /> : null}
@@ -118,12 +120,26 @@ export default function BookScreen() {
         {inputs.length ? <SheetItem icon="upload" label="استيراد درجات من Excel" onPress={() => { setMenu(false); router.push(`/book/import?id=${book.id}`); }} /> : null}
         <SheetItem icon="print" label="طباعة / PDF" onPress={() => { setMenu(false); router.push(`/print?kind=book&id=${book.id}`); }} />
         {!book.group_id ? <SheetItem icon="copy" label="نسخ السجل لشعبة أخرى" onPress={() => { setMenu(false); setCopy(true); }} /> : null}
+        {hasSubjects(book.section_id) ? <SheetItem icon="book" label={`المادة: ${subjectOf(book)} — تغيير`} onPress={() => { setMenu(false); setMoveSubject(true); }} /> : null}
         <SheetItem icon="edit" label="إعادة التسمية" onPress={() => { setMenu(false); setRename(true); }} />
         <SheetItem icon="pin" label={book.pinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'} onPress={() => { setMenu(false); update('gradebooks', book.id, { pinned: !book.pinned }); }} />
         <SheetItem icon="lock" label={book.archived ? 'إرجاع من الأرشيف' : 'أرشفة'} onPress={() => { setMenu(false); update('gradebooks', book.id, { archived: !book.archived }); toast(book.archived ? 'أُرجع السجل' : 'أُرشف السجل'); }} />
         <SheetItem icon="trash" label="حذف السجل" danger onPress={() => { setMenu(false); del(); }} />
       </Sheet>
       <RenameSheet visible={rename} onClose={() => setRename(false)} id={book.id} />
+      <Sheet visible={moveSubject} onClose={() => setMoveSubject(false)}>
+        <T display size={22}>مادة السجل</T>
+        {book.group_id ? <T dim size={13}>سجلات السنة مترابطة، فتنتقل كلها معاً إلى المادة المختارة.</T> : null}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 12 }}>
+          {subjectsOf(book.section_id).map((s) => (
+            <Chip key={s} label={s} active={s === subjectOf(book)} onPress={() => {
+              setMoveSubject(false);
+              const snap = moveBooksToSubject(book.id, s);
+              if (snap.length) toastUndo(`صار السجل في مادة ${s}`, snap);
+            }} />
+          ))}
+        </View>
+      </Sheet>
       <CopySheet visible={copy} onClose={() => setCopy(false)} id={book.id} />
       {review ? <CriticalSheet bookId={book.id} rows={rows} columns={book.columns} onClose={() => setReview(false)} /> : null}
     </Screen>

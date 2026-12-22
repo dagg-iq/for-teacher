@@ -1,4 +1,4 @@
-import { arDigits, countStudents, normalizeArabic, parseNameList } from '@nahj/shared';
+import { arDigits, classSubjects, countStudents, normalizeArabic, parseNameList, sameSubject, subjectsLabel } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { TextInput, View } from 'react-native';
@@ -6,13 +6,14 @@ import { Icon } from '@/components/icon';
 import { Pill, SearchBar } from '@/components/kit';
 import { PressScale } from '@/components/motion';
 import { Sheet, SheetItem } from '@/components/sheet';
-import { Button, Card, Divider, Empty, Field, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
-import { get, insertMany, remove, setPrefs, update, updateMany, useQuery, useSettings, where } from '@/data/db';
-import { absencesOf, nextSeq, sectionClass, sectionLabel, setSectionOrder, studentsOf } from '@/data/queries';
+import { Button, Card, Chip, Divider, Empty, Field, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
+import { get, insertMany, setPrefs, update, updateMany, useQuery, useSettings, where } from '@/data/db';
+import { absencesOf, nextSeq, sectionClass, sectionLabel, setSectionOrder, studentsOf, subjectsOf } from '@/data/queries';
 import { Alert } from '@/lib/dialog';
 import { exportStudentList } from '@/lib/export';
 import { fonts, useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { removeWithUndo } from '@/lib/undo';
 
 export default function SectionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -22,27 +23,29 @@ export default function SectionScreen() {
   const section = useQuery(() => get('sections', id), [id]);
   const k = useQuery(() => sectionClass(id), [id]);
   const students = useQuery(() => studentsOf(id), [id]);
+  const subjects = useQuery(() => subjectsOf(id), [id]);
   if (!section || !k) return <Screen><Header /><Empty title="الشعبة غير موجودة" /></Screen>;
 
-  const del = () => Alert.alert('حذف الشعبة؟', `ستُحذف شعبة ${section.name} وطلابها (${countStudents(students.length)}) وسجلاتها وحضورها. لا يمكن التراجع.`, [
+  const del = () => Alert.alert('حذف الشعبة؟', `ستُحذف شعبة ${section.name} وطلابها (${countStudents(students.length)}) وسجلاتها وحضورها ونشاطاتها. يمكنك التراجع مباشرة بعد الحذف.`, [
     { text: 'إلغاء', style: 'cancel' },
-    { text: 'حذف', style: 'destructive', onPress: () => { remove('sections', section.id); toast('حُذفت الشعبة', { icon: 'trash' }); if (router.canGoBack()) router.back(); else router.replace('/classes'); } },
+    { text: 'حذف', style: 'destructive', onPress: () => { removeWithUndo('sections', section.id, `حُذفت شعبة ${section.name}`); if (router.canGoBack()) router.back(); else router.replace('/classes'); } },
   ]);
 
   return (
     <Screen>
-      <Header title={sectionLabel(id)} subtitle={`${countStudents(students.length)}${section.room ? ` · ${arDigits(section.room)}` : ''}${k.subject ? ` · ${k.subject}` : ''}`}
+      <Header title={sectionLabel(id)} subtitle={`${countStudents(students.length)}${section.room ? ` · ${arDigits(section.room)}` : ''}${subjects.length ? ` · ${subjectsLabel(subjects)}` : ''}`}
         right={<IconButton name="more-v" label="خيارات الشعبة" onPress={() => setMenu(true)} />} />
       <View style={{ height: 4, borderRadius: 2, backgroundColor: hue(k.hue), width: 48 }} />
-      {/* كل ما يخص الشعبة من مكانه الوحيد: الحضور، الدرجات، التقرير */}
-      <View style={{ flexDirection: 'row', gap: 10 }}>
+      {/* كل ما يخص الشعبة من مكانه الوحيد: الحضور، الدرجات، النشاطات، التقرير */}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         {([
           { icon: 'check-square', label: 'الحضور', sub: 'تسجيل اليوم', go: () => router.push(`/attendance?section=${id}`) },
           { icon: 'chart', label: 'الدرجات', sub: 'سجلات الشعبة', go: () => router.push({ pathname: '/grades', params: { section: id } }) },
+          { icon: 'star', label: 'النشاطات', sub: 'المشاركة والواجبات', go: () => router.push(`/activities?section=${id}`) },
           { icon: 'pie', label: 'التقرير', sub: 'النتائج والراسبون', go: () => router.push(`/reports?section=${id}`) },
         ] as const).map((a) => (
           <PressScale key={a.label} onPress={a.go} scaleTo={0.96} accessibilityRole="button" accessibilityLabel={a.label}
-            style={{ flex: 1, backgroundColor: c.card, borderRadius: 20, borderWidth: 1, borderColor: c.line, paddingVertical: 14, alignItems: 'center', gap: 6 }}>
+            style={{ flexGrow: 1, flexBasis: '22%', minWidth: 132, backgroundColor: c.card, borderRadius: 20, borderWidth: 1, borderColor: c.line, paddingVertical: 14, alignItems: 'center', gap: 6 }}>
             <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name={a.icon} size={21} color={c.accent} accent={c.gold} />
             </View>
@@ -55,7 +58,7 @@ export default function SectionScreen() {
 
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <T display size={20}>الشعبة</T>
-        <SheetItem icon="edit" label="اسم الشعبة والقاعة" onPress={() => { setMenu(false); setEdit(true); }} />
+        <SheetItem icon="edit" label={classSubjects(k).length > 1 ? 'اسم الشعبة وقاعتها وموادها' : 'اسم الشعبة والقاعة'} onPress={() => { setMenu(false); setEdit(true); }} />
         <SheetItem icon="settings" label="إعدادات الطلاب" onPress={() => { setMenu(false); router.push('/settings/students'); }} />
         <SheetItem icon="trash" label="حذف الشعبة" danger onPress={() => { setMenu(false); del(); }} />
       </Sheet>
@@ -68,6 +71,11 @@ function EditSection({ onClose, sectionId }: { onClose: () => void; sectionId: s
   const s = get('sections', sectionId);
   const [name, setName] = useState(s?.name ?? '');
   const [room, setRoom] = useState(s?.room ?? '');
+  // مواد الشعبة من مواد صفها (الافتراضي: كلها)
+  const all = classSubjects(get('classes', s?.class_id));
+  const [subjects, setSubjects] = useState<string[]>(() => (s?.subjects?.length ? all.filter((x) => s.subjects!.some((y) => sameSubject(x, y))) : all));
+  const used = subjectsOf(sectionId);
+  const flip = (x: string) => setSubjects((cur) => (cur.includes(x) ? (cur.length > 1 ? cur.filter((y) => y !== x) : cur) : all.filter((y) => y === x || cur.includes(y))));
   const clash = !!s && where('sections', (x) => x.class_id === s.class_id && x.id !== s.id && normalizeArabic(x.name) === normalizeArabic(name.trim())).length > 0;
   return (
     <Sheet visible onClose={onClose}>
@@ -75,7 +83,14 @@ function EditSection({ onClose, sectionId }: { onClose: () => void; sectionId: s
       <View style={{ gap: 12, marginTop: 8 }}>
         <Field label="اسم الشعبة" value={name} onChangeText={setName} hint={clash ? 'يوجد شعبة بهذا الاسم في الصف نفسه' : undefined} />
         <Field label="القاعة (اختياري)" value={room} onChangeText={setRoom} placeholder={`مثال: القاعة ${arDigits(3)}`} />
-        <Button title="حفظ" icon="check" disabled={!name.trim() || clash} onPress={() => { update('sections', sectionId, { name: name.trim(), room: room.trim() || null }); toast('حُفظت', { icon: 'check' }); onClose(); }} />
+        {all.length > 1 ? (
+          <View style={{ gap: 8 }}>
+            <T weight="bold" size={14}>المواد التي تدرّسها لهذه الشعبة</T>
+            <Row gap={8} style={{ flexWrap: 'wrap' }}>{all.map((x) => <Chip key={x} label={x} active={subjects.includes(x)} onPress={() => flip(x)} />)}</Row>
+            {used.some((x) => !subjects.some((y) => sameSubject(x, y))) ? <T dim size={12}>المادة التي لها سجلات أو حصص في الشعبة تبقى ظاهرة كي لا تختفي بياناتها.</T> : null}
+          </View>
+        ) : null}
+        <Button title="حفظ" icon="check" disabled={!name.trim() || clash} onPress={() => { update('sections', sectionId, { name: name.trim(), room: room.trim() || null, ...(all.length > 1 ? { subjects: subjects.length === all.length ? null : subjects } : {}) }); toast('حُفظت', { icon: 'check' }); onClose(); }} />
       </View>
     </Sheet>
   );

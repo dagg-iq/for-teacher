@@ -25,9 +25,10 @@ import { toast } from '@/lib/toast';
 type Tab = 'preview' | 'sections' | 'format';
 
 export default function PrintStudio() {
-  const params = useLocalSearchParams<{ kind?: string; id?: string }>();
+  const params = useLocalSearchParams<{ kind?: string; id?: string; subject?: string }>();
   const kind = (params.kind ?? 'report') as DocKind;
   const id = params.id;
+  const subject = params.subject;
   const { c } = useTheme();
   const wide = useWide();
   const prefs = useSettings().prefs;
@@ -44,12 +45,12 @@ export default function PrintStudio() {
   // المحتوى من البيانات الحالية (يُعاد بناؤه عند أي تعديل أو تغيير خيار)
   const built = useMemo<{ doc: PrintDoc | null; error: string | null }>(() => {
     try {
-      return { doc: buildDoc(kind, id, savedLayout?.extras ?? {}), error: null };
+      return { doc: buildDoc(kind, id, savedLayout?.extras ?? {}, subject), error: null };
     } catch (e) {
       return { doc: null, error: e instanceof Error ? e.message : 'تعذّر تجهيز المطبوع' };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, id, version, JSON.stringify(savedLayout?.extras ?? {})]);
+  }, [kind, id, subject, version, JSON.stringify(savedLayout?.extras ?? {})]);
   const doc = built.doc;
   const layout = useMemo(() => (doc ? resolveLayout(doc.blocks, savedLayout) : null), [doc, savedLayout]);
   const extras = useMemo(() => extrasWithDefaults(doc?.extras, savedLayout?.extras), [doc, savedLayout]);

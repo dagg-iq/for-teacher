@@ -3,12 +3,12 @@
  * التقسيم إلى صفحات A4 يتم داخل الصفحة نفسها (سكربت صغير) فتكون المعاينة هي المطبوع تماماً:
  * الجداول الطويلة تُقسم بين الصفحات مع تكرار رأسها، والعنوان لا يبقى وحيداً أسفل الصفحة، وأرقام الصفحات تُكتب.
  */
-import { arDigits, formatNumericDate, formatYear, getDigitStyle, schoolYear, STAGE_LABEL } from '@nahj/shared';
+import { arDigits, formatNumericDate, formatYear, getDigitStyle, schoolYear, STAGE_LABEL, subjectsLabel, teacherSubjects } from '@nahj/shared';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { getSettings } from '@/data/db';
-import { sectionClass, sectionLabel } from '@/data/queries';
+import { sectionClass, sectionLabel, subjectsOf } from '@/data/queries';
 import { marginMm, paperSize, type PrintLayout, type PrintStyle } from './style';
 
 import { EXAM_CSS } from './exam-css';
@@ -45,6 +45,8 @@ export interface PrintDoc {
   subtitle: string;
   fileName: string;
   sectionId?: string | null;
+  /** المادة في الترويسة (الافتراضي: مواد الشعبة) */
+  subject?: string;
   /** يفضّل الوضع الأفقي (جداول عريضة) عند «تلقائي» */
   wide?: boolean;
   blocks: PrintBlock[];
@@ -104,13 +106,13 @@ async function fontsFor(style: PrintStyle): Promise<string> {
 }
 
 // ------------------------------------------------------------------ الترويسة
-export function headerInfo(sectionId?: string | null) {
+export function headerInfo(sectionId?: string | null, subject?: string) {
   const p = getSettings().profile;
   const k = sectionId ? sectionClass(sectionId) : undefined;
   return {
     school: p?.school || '',
     teacher: p?.name || '',
-    subject: k?.subject || p?.subject || '',
+    subject: subject || (sectionId ? subjectsLabel(subjectsOf(sectionId)) : subjectsLabel(teacherSubjects(p))) || k?.subject || p?.subject || '',
     section: sectionId ? sectionLabel(sectionId) : '',
     stage: k ? STAGE_LABEL[k.stage] : '',
     year: schoolYear(),
@@ -121,7 +123,7 @@ export function headerInfo(sectionId?: string | null) {
 }
 
 function headBlock(doc: PrintDoc, style: PrintStyle, ov: Overrides) {
-  const h = headerInfo(doc.sectionId);
+  const h = headerInfo(doc.sectionId, doc.subject);
   const title = ov.title?.trim() || doc.title;
   const sub = ov.subtitle?.trim() ?? doc.subtitle;
   const right = style.officialHeader

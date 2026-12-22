@@ -5,6 +5,7 @@ import { ScrollView, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { Pill } from '@/components/kit';
 import { PressScale } from '@/components/motion';
+import { SubjectBar, useSubject } from '@/components/subject-bar';
 import { Card, Chip, Empty, Fab, Header, IconButton, Row, Screen, T } from '@/components/ui';
 import { get, getLocal, setLocal, useQuery, useSettings } from '@/data/db';
 import { addSecondRound } from '@/data/grades';
@@ -23,7 +24,7 @@ const STAGES: { title: string; from: number; to: number }[] = [
 
 /** الدرجات: المكان الوحيد لكل السجلات — تختار الشعبة فتظهر سجلاتها بترتيب السنة */
 export default function Grades() {
-  const params = useLocalSearchParams<{ section?: string }>();
+  const params = useLocalSearchParams<{ section?: string; subject?: string }>();
   const { c, hue } = useTheme();
   const sections = useQuery(() => allSections());
   const [sel, setSel] = useState<string | null>(params.section ?? getLocal('lastSection'));
@@ -31,7 +32,8 @@ export default function Grades() {
   useEffect(() => { if (params.section) setSel(params.section); }, [params.section]);
   const current = sections.find((s) => s.id === sel) ?? sections[0];
   const choose = (id: string) => { setSel(id); setLocal('lastSection', id); };
-  const data = useQuery(() => (current ? booksOfSection(current.id, archived) : null), [current?.id, archived]);
+  const sub = useSubject(current?.id, params.section === current?.id ? params.subject : undefined);
+  const data = useQuery(() => (current ? booksOfSection(current.id, archived, sub.filter) : null), [current?.id, archived, sub.filter]);
   const k = current ? sectionClass(current.id) : undefined;
   const wide = useWide();
 
@@ -41,7 +43,7 @@ export default function Grades() {
         <Header back={false} title="الدرجات" subtitle={current ? sectionLabel(current.id) : 'سجلات الدرجات لكل شعبة'}
           right={(
             <>
-              {current ? <IconButton name="mic" label="الإدخال الصوتي" onPress={() => router.push(`/voice?section=${current.id}`)} /> : null}
+              {current ? <IconButton name="mic" label="الإدخال الصوتي" onPress={() => router.push(`/voice?section=${current.id}${sub.query}`)} /> : null}
               <IconButton name="settings" label="إعدادات الدرجات" onPress={() => router.push('/settings/grades')} />
             </>
           )} />
@@ -52,10 +54,11 @@ export default function Grades() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {sections.map((s) => <Chip key={s.id} label={sectionLabel(s.id, true)} active={s.id === current?.id} onPress={() => choose(s.id)} />)}
             </ScrollView>
+            <SubjectBar subjects={sub.subjects} subject={sub.subject} onChange={sub.setSubject} label />
 
             {data && !data.sets.length && !data.loose.length ? (
               archived ? <Card><Empty icon="table" title="لا سجلات مؤرشفة" /></Card> : (
-                <PressScale onPress={() => router.push(`/book/year?section=${current!.id}`)} scaleTo={0.98}
+                <PressScale onPress={() => router.push(`/book/year?section=${current!.id}${sub.query}`)} scaleTo={0.98}
                   style={{ backgroundColor: c.heroBg, borderRadius: 24, padding: 20, gap: 10 }}>
                   <Row gap={12}>
                     <View style={{ width: 48, height: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
@@ -63,7 +66,7 @@ export default function Grades() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <T weight="bold" size={18} color={c.heroInk}>ابدأ سجلات السنة</T>
-                      <T size={13} color={c.heroInk2}>{sectionLabel(current!.id)}</T>
+                      <T size={13} color={c.heroInk2}>{sectionLabel(current!.id)}{sub.multi ? ` — ${sub.subject}` : ''}</T>
                     </View>
                     <Icon name="forward" size={20} color={c.heroInk} />
                   </Row>
@@ -79,7 +82,7 @@ export default function Grades() {
                     <View style={{ width: 8, height: 8, backgroundColor: c.gold }} />
                     <T weight="bold" size={16}>سجلات السنة {set.year ? formatYear(set.year) : ''}</T>
                   </Row>
-                  <Chip small label="التقرير" onPress={() => router.push(`/reports?section=${current!.id}`)} />
+                  <Chip small label="التقرير" onPress={() => router.push(`/reports?section=${current!.id}${sub.query}`)} />
                 </Row>
                 <View style={wide ? { flexDirection: 'row', flexWrap: 'wrap', gap: 12 } : { gap: 12 }}>
                 {STAGES.map((st) => {
@@ -129,7 +132,7 @@ export default function Grades() {
         )}
         <View style={{ height: 70 }} />
       </Screen>
-      {current ? <Fab tabs title="سجل جديد" onPress={() => router.push(`/book/new?section=${current.id}`)} /> : null}
+      {current ? <Fab tabs title="سجل جديد" onPress={() => router.push(`/book/new?section=${current.id}${sub.query}`)} /> : null}
     </View>
   );
 }

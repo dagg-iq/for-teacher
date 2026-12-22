@@ -3,7 +3,7 @@
  * الطباعة وملفات PDF في استوديو الطباعة: lib/print و app/print.tsx.
  */
 import {
-  arDigits, ATTENDANCE_LABEL, columnStats, formatNumericDate, isHeaderText, MARK_LABEL, statValues, parseIsoDay, schoolYear, STAGE_LABEL, type Gradebook,
+  arDigits, ATTENDANCE_LABEL, columnStats, formatNumericDate, isHeaderText, MARK_LABEL, statValues, parseIsoDay, schoolYear, STAGE_LABEL, subjectsLabel, ACTIVITY_KIND_LABEL, ACTIVITY_MARK_LABEL, POINT_REASON_LABEL, type Gradebook,
 } from '@nahj/shared';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -11,7 +11,8 @@ import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 import * as XLSX from 'xlsx';
 import { all, get, getSettings } from '@/data/db';
-import { absencesOf, attendanceDays, sectionClass, sectionLabel, sectionReport, sheetOf, studentsOf } from '@/data/queries';
+import { sectionActivity, type Range, type SectionActivity } from '@/data/activities';
+import { absencesOf, attendanceDays, hasSubjects, sectionClass, sectionLabel, sectionReport, sheetOf, studentsOf, subjectOf, subjectsOf } from '@/data/queries';
 
 // ------------------------------------------------------------------ الملفات
 function safeName(name: string) {
@@ -67,14 +68,14 @@ function workbook(sheets: { name: string; rows: (string | number | null)[][]; wi
   return new Uint8Array(out);
 }
 
-function headerInfo(sectionId: string) {
+function headerInfo(sectionId: string, subject?: string) {
   const s = getSettings();
   const p = s.profile;
   const k = sectionClass(sectionId);
   return {
     school: p?.school || '',
     teacher: p?.name || '',
-    subject: k?.subject || p?.subject || '',
+    subject: subject || subjectsLabel(subjectsOf(sectionId)) || p?.subject || '',
     section: sectionLabel(sectionId),
     stage: k ? STAGE_LABEL[k.stage] : '',
     year: p?.year || schoolYear(),
@@ -103,7 +104,8 @@ function bookTable(book: Gradebook) {
 export async function exportBookXlsx(bookId: string) {
   const book = get('gradebooks', bookId);
   if (!book) throw new Error('السجل غير موجود');
-  const h = headerInfo(book.section_id);
+  const h = headerInfo(book.section_id, subjectOf(book));
+  const named = hasSubjects(book.section_id) ? ` - ${h.subject}` : '';
   const { rows, cols, decider, cell } = bookTable(book);
   const head = ['ت', 'اسم الطالب', ...cols.map((c) => arDigits(`${c.name} (${c.max})`)), ...(decider ? ['النتيجة', 'الترتيب'] : [])];
   const width = head.length;
@@ -126,7 +128,7 @@ export async function exportBookXlsx(bookId: string) {
   }
   const merges: XLSX.Range[] = [0, 1, 2].map((r) => ({ s: { r, c: 0 }, e: { r, c: width - 1 } }));
   const data = workbook([{ name: book.title, rows: aoa, widths: [5, 30, ...cols.map(() => 13), 9, 8], merges }]);
-  await saveAndShare(`${book.title} - ${h.section}.xlsx`, data, XLSX_MIME);
+  await saveAndShare(`${book.title}${named} - ${h.section}.xlsx`, data, XLSX_MIME);
 }
 
 // ------------------------------------------------------------------ قوائم الأسماء والحضور
@@ -213,10 +215,11 @@ export { ATTENDANCE_LABEL };
 
 // ------------------------------------------------------------------ تقرير الشعبة
 /** تقرير شعبة كامل في Excel: الملخص، السجل الشامل (كل المراحل لكل طالب)، الراسبون، والغياب */
-export async function exportSectionReportXlsx(sectionId: string) {
-  const h = headerInfo(sectionId);
-  const rep = sectionReport(sectionId);
-  const title = `تقرير ${h.section}`;
+export async function exportSectionReportXlsx(sectionId: string, subject?: string) {
+  const h = headerInfo(sectionId, subject);
+  const rep = sectionReport(sectionId, subject);
+  const act = sectionActivity(sectionId, subject);
+  const title = `تقرير ${h.section}${subject ? ` - ${subject}` : ''}`;
   const summary: (string | number | null)[][] = [
     [h.school ? `${h.school}${h.governorate ? ` — ${h.governorate}` : ''}` : 'تقرير الشعبة'],
     [`${title} — المادة: ${h.subject} — المدرس: ${h.teacher} — العام الدراسي: ${h.year}`],
@@ -236,6 +239,47 @@ export async function exportSectionReportXlsx(sectionId: string) {
     { name: 'السجل الشامل', rows: matrix, widths: [5, 30, ...rep.stages.map(() => 14), 9] },
     { name: 'الراسبون', rows: failing, widths: [30, 30, 9] },
     { name: 'الغياب', rows: absences, widths: [30, 8, 8, 8] },
+    ...(act.empty ? [] : [activitySheet(act)]),
   ]);
   await saveAndShare(`${title}.xlsx`, data, XLSX_MIME);
+}
+
+// ------------------------------------------------------------------ النشاطات والمشاركة
+/** ورقة «النشاطات»: كل طالب × كل نشاط، ثم المجموع والنسبة ونقاط المشاركة */
+function activitySheet(act: SectionActivity) {
+  const list = act.list.slice().reverse();
+  const rows: (string | number | null)[][] = [
+    ['ت', 'اسم الطالب', ...list.map((a) => arDigits(`${a.title} (${a.max})`)), 'المجموع', 'من', 'النسبة %', 'لم يسلّم', 'نقاط المشاركة', 'أجاب', 'سُئل'],
+    ['', 'التاريخ', ...list.map((a) => formatNumericDate(parseIsoDay(a.date), false))],
+    ...act.rows.map((r, i) => [
+      i + 1, r.student.name,
+      ...list.map((a) => { const m = act.marks.get(a.id)?.get(r.student.id); return m?.mark ? ACTIVITY_MARK_LABEL[m.mark] : m?.value ?? null; }),
+      r.activities.max ? r.activities.got : null, r.activities.max || null, r.activities.pct == null ? null : Math.round(r.activities.pct * 10) / 10,
+      r.activities.missing || null, r.points.count ? r.points.total : null, r.points.answers || null, r.points.asked || null,
+    ]),
+  ];
+  return { name: 'النشاطات', rows, widths: [5, 30, ...list.map(() => 14), 9, 7, 9, 9, 13, 7, 7] };
+}
+
+export async function exportActivitiesXlsx(sectionId: string, subject: string | undefined, range: Range, label: string) {
+  const h = headerInfo(sectionId, subject);
+  const act = sectionActivity(sectionId, subject, range);
+  const title = `النشاطات والمشاركة - ${h.section}${subject ? ` - ${subject}` : ''}`;
+  const names = new Map(studentsOf(sectionId).map((s) => [s.id, s.name]));
+  const info: (string | number | null)[][] = [
+    [`النشاطات والمشاركة — ${h.section}`],
+    [`المادة: ${h.subject}    المدرس: ${h.teacher}    العام الدراسي: ${h.year}    المدة: ${label}`], [],
+    ['النشاط', 'النوع', 'التاريخ', 'الدرجة العظمى', 'أُدخلت', 'لم يسلّم', 'يدخل في المجموع', 'ملاحظة'],
+    ...act.list.map((a) => {
+      const ms = [...(act.marks.get(a.id)?.entries() ?? [])].filter(([sid, m]) => names.has(sid) && (m.value != null || m.mark)).map(([, m]) => m);
+      return [a.title, ACTIVITY_KIND_LABEL[a.kind] ?? 'نشاط', formatNumericDate(parseIsoDay(a.date)), a.max, ms.length, ms.filter((m) => m.mark === 'missing').length || null, a.counted === false ? 'لا' : 'نعم', a.note ?? ''];
+    }),
+  ];
+  const points: (string | number | null)[][] = [['التاريخ', 'اسم الطالب', 'النقاط', 'السبب', 'ملاحظة'],
+    ...act.points.map((p) => [formatNumericDate(parseIsoDay(p.date)), names.get(p.student_id) ?? '', p.value, POINT_REASON_LABEL[p.reason] ?? 'أخرى', p.note ?? ''])];
+  await saveAndShare(`${title}.xlsx`, workbook([
+    activitySheet(act),
+    { name: 'قائمة النشاطات', rows: info, widths: [30, 13, 12, 13, 8, 9, 14, 30], merges: [0, 1].map((r) => ({ s: { r, c: 0 }, e: { r, c: 7 } })) },
+    { name: 'سجل المشاركة', rows: points, widths: [12, 30, 8, 14, 30] },
+  ]), XLSX_MIME);
 }

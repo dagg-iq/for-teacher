@@ -2,7 +2,7 @@
  * الإعدادات — مكان واحد لكل شيء، مقسّم حسب أقسام التطبيق.
  * كل قسم له صفحته (الطلاب، الدرجات، الحضور، الجدول، الطباعة)، ويُفتح أيضاً من شاشته نفسها (زر ⋮).
  */
-import { isoDay, teacherTitle } from '@nahj/shared';
+import { isoDay, subjectsLabel, teacherSubjects, teacherTitle } from '@nahj/shared';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { router } from 'expo-router';
@@ -65,7 +65,7 @@ export default function Settings() {
         </View>
         <View style={{ flex: 1 }}>
           <T weight="bold" size={17}>{p ? teacherTitle(p.name, p.gender) : 'ملفك'}</T>
-          <T dim size={13} lines={1}>{[p?.subject, p?.school].filter(Boolean).join(' · ') || 'أكمل المادة والمدرسة — تظهر في الطباعة'}</T>
+          <T dim size={13} lines={1}>{[subjectsLabel(teacherSubjects(p)), p?.school].filter(Boolean).join(' · ') || 'أكمل المادة والمدرسة — تظهر في الطباعة'}</T>
         </View>
         <T weight="bold" size={13} color={c.accent}>تعديل</T>
       </Card>

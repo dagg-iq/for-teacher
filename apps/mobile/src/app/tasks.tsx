@@ -7,12 +7,13 @@ import { PressScale, tap } from '@/components/motion';
 import { Sheet } from '@/components/sheet';
 import { WhenPicker } from '@/components/when';
 import { Button, Card, Chip, Empty, Fab, Field, Header, IconButton, Row, Screen, SectionTitle, Segmented, T } from '@/components/ui';
-import { all, insert, remove, update, useQuery } from '@/data/db';
+import { all, insert, update, useQuery } from '@/data/db';
 import { allSections, sectionLabel } from '@/data/queries';
 import { ensurePermission } from '@/lib/notify';
 import { Alert } from '@/lib/dialog';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { removeWithUndo } from '@/lib/undo';
 
 const KIND_ICON: Record<TaskKind, IconName> = { task: 'flag', exam: 'quiz', event: 'star', meeting: 'users', holiday: 'sun' };
 const REMIND: { v: number | null; label: string }[] = [
@@ -116,7 +117,7 @@ function TaskEditor({ task, onClose }: { task: Task | null; onClose: () => void 
           </Row>
         ) : null}
         <Row gap={8}>
-          {task ? <Button title="حذف" variant="danger" small onPress={() => Alert.alert('حذف المهمة؟', task.title, [{ text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => { remove('tasks', task.id); onClose(); toast('حُذفت', { icon: 'trash' }); } }])} /> : null}
+          {task ? <Button title="حذف" variant="danger" small onPress={() => Alert.alert('حذف المهمة؟', task.title, [{ text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => { removeWithUndo('tasks', task.id, 'حُذفت المهمة'); onClose(); } }])} /> : null}
           <Button title="حفظ" icon="check" style={{ flex: 1 }} disabled={!title.trim()} onPress={save} />
         </Row>
         {hasDue ? <Pill small label={`${formatDayDate(due)} · ${formatTime(due)}`} tone="info" /> : null}

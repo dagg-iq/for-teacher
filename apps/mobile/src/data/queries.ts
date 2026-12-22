@@ -407,3 +407,23 @@ export function sectionReport(sectionId: string, subject?: string) {
     .sort((a, b) => b.absent - a.absent || b.late - a.late);
   return { stages, matrix, absences, students: students.length };
 }
+
+/** مقارنة شعب الصف نفسه في المادة نفسها: كل مرحلة ظهرت نتيجتها في شعبتين فأكثر */
+export function compareSections(sectionId: string, subject?: string) {
+  const k = sectionClass(sectionId);
+  if (!k) return [];
+  const min = getSettings().prefs.rateMinFilled ?? 50;
+  const out = new Map<string, { title: string; ord: number; rows: { section: Section; passRate: number | null; avg: number | null; max: number; count: number; total: number }[] }>();
+  for (const s of sectionsOf(k.id)) {
+    const set = booksOfSection(s.id, false, subject).sets[0];
+    for (const b of set?.books ?? []) {
+      const r = resultStats(b);
+      if (!r || !r.stats.count || (r.stats.count / Math.max(1, r.stats.total)) * 100 + 1e-9 < min) continue;
+      const key = `${b.role}|${b.ord}|${b.title}`;
+      const x = out.get(key) ?? { title: b.title, ord: b.ord ?? 0, rows: [] };
+      x.rows.push({ section: s, passRate: r.stats.passRate, avg: r.stats.avg, max: r.column.max, count: r.stats.count, total: r.stats.total });
+      out.set(key, x);
+    }
+  }
+  return [...out.values()].filter((x) => x.rows.length > 1).sort((a, b) => a.ord - b.ord);
+}

@@ -1,5 +1,5 @@
 import {
-  arDigits, bookDeps, countGrades, roundHalfUp, defaultBoost, displayToFormula, evaluateRow, formatScore, formulaToDisplay, FUNCTION_HELP,
+  arDigits, bookDeps, countGrades, roundHalfUp, sameSubject, defaultBoost, displayToFormula, evaluateRow, formatScore, formulaToDisplay, FUNCTION_HELP,
   quickFormula, uuid, validateFormula, type GradeColumn, type Gradebook } from '@nahj/shared';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -11,7 +11,7 @@ import { Sheet } from '@/components/sheet';
 import { Button, Card, Chip, Empty, Field, Header, IconButton, Row, Screen, Segmented, SectionTitle, T } from '@/components/ui';
 import { get, removeColumn, update, useQuery, where } from '@/data/db';
 import { applyGradeRules } from '@/data/grades';
-import { booksOfSection, linkLabel, sheetOf } from '@/data/queries';
+import { booksOfSection, linkLabel, sheetOf, subjectOf } from '@/data/queries';
 import { Alert } from '@/lib/dialog';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
@@ -169,7 +169,9 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
       const next = get('gradebooks', d);
       return !!next && usesThis(next, seen);
     });
-    return list.filter((b) => !usesThis(b));
+    // سجلات المادة نفسها أولاً
+    const same = (b: Gradebook) => sameSubject(subjectOf(b), subjectOf(book));
+    return list.filter((b) => !usesThis(b)).sort((a, b) => Number(same(b)) - Number(same(a)));
   }, [book.section_id, book.id]);
   const srcBook = sourceBooks.find((b) => b.id === src?.book_id);
 
@@ -220,7 +222,7 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
             <T weight="bold" size={14}>السجل</T>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {sourceBooks.length ? sourceBooks.map((b) => (
-                <Chip key={b.id} label={b.title} active={src?.book_id === b.id} onPress={() => {
+                <Chip key={b.id} label={sameSubject(subjectOf(b), subjectOf(book)) ? b.title : `${b.title} (${subjectOf(b)})`} active={src?.book_id === b.id} onPress={() => {
                   const dec = b.columns.find((x) => x.id === b.result.column_id) ?? b.columns[b.columns.length - 1];
                   setSrc(dec ? { book_id: b.id, column_id: dec.id } : null);
                   if (dec) { setMax(dec.max); if (!name.trim() || name === 'المعدل') setName(b.title); }

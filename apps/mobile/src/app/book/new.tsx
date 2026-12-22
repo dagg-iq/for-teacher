@@ -1,13 +1,14 @@
-import { arDigits, cloneColumns, COMPONENT_PRESETS, countSections, schoolYear, TEMPLATES, type Component, type TemplateDef } from '@nahj/shared';
+import { arDigits, cloneColumns, COMPONENT_PRESETS, countSections, sameSubject, schoolYear, subjectKey, TEMPLATES, uniqueSubjects, type Component, type TemplateDef } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { ComponentsEditor, SectionPicker, validComponents } from '@/components/components-editor';
 import { Icon, type IconName } from '@/components/icon';
 import { PressScale } from '@/components/motion';
+import { SubjectBar } from '@/components/subject-bar';
 import { Button, Card, Empty, Field, Header, Row, Screen, T } from '@/components/ui';
 import { count, insert, useQuery, getSettings } from '@/data/db';
-import { allSections } from '@/data/queries';
+import { allSections, hasSubjects, sectionClass, subjectsOf } from '@/data/queries';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
 
@@ -15,13 +16,15 @@ const ICONS: Record<string, IconName> = { month: 'table', single: 'quiz', blank:
 
 /** سجل جديد: سجلات السنة كاملة (الأنسب)، أو سجل واحد بمكوّنات، أو درجة واحدة، أو سجل مخصص */
 export default function NewBook() {
-  const { section } = useLocalSearchParams<{ section?: string }>();
+  const { section, subject: preset } = useLocalSearchParams<{ section?: string; subject?: string }>();
   const { c, surface } = useTheme();
   const [tpl, setTpl] = useState<TemplateDef | null>(null);
   const [title, setTitle] = useState('');
   const [components, setComponents] = useState<Component[]>(COMPONENT_PRESETS[0].items.map((x) => ({ ...x })));
   const [picked, setPicked] = useState<string[]>(section ? [section] : []);
   const sections = useQuery(() => allSections().map((s) => ({ s, n: count('students', (x) => x.section_id === s.id) })));
+
+  const [subj, setSubj] = useState<string | null>(preset ?? null);
 
   if (!sections.length) {
     return (
@@ -36,7 +39,7 @@ export default function NewBook() {
     return (
       <Screen edges={['top', 'bottom']}>
         <Header title="سجل جديد" subtitle="كل السجلات قابلة للتعديل بعد إنشائها" />
-        <PressScale onPress={() => router.replace(`/book/year${section ? `?section=${section}` : ''}`)} scaleTo={0.98}
+        <PressScale onPress={() => router.replace(`/book/year${section ? `?section=${section}${preset ? `&subject=${encodeURIComponent(preset)}` : ''}` : ''}`)} scaleTo={0.98}
           style={{ backgroundColor: c.heroBg, borderRadius: 22, padding: 18, gap: 10 }}>
           <Row gap={12}>
             <View style={{ width: 46, height: 46, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
@@ -68,18 +71,21 @@ export default function NewBook() {
   }
 
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-  const ok = title.trim() && picked.length && (tpl.key !== 'month' || validComponents(components));
+  const options = uniqueSubjects(picked.flatMap((id) => subjectsOf(id)));
+  const subject = picked.some((id) => hasSubjects(id)) ? options.find((x) => sameSubject(x, subj)) ?? options[0] : undefined;
+  const targets = subject ? picked.filter((id) => subjectsOf(id).some((x) => sameSubject(x, subject))) : picked;
+  const ok = title.trim() && targets.length && (tpl.key !== 'month' || validComponents(components));
   const create = () => {
     const base = tpl.build(components);
     let firstId = '';
-    for (const sid of picked) {
+    for (const sid of targets) {
       const { columns, result } = cloneColumns(base.columns, base.result);
-      const b = insert('gradebooks', { section_id: sid, title: title.trim(), template: tpl.key, columns, result: { ...result, pass: getSettings().prefs.passMark ?? 50 }, year: schoolYear(), role: 'custom' });
+      const b = insert('gradebooks', { section_id: sid, subject: subjectKey(sectionClass(sid), subject), title: title.trim(), template: tpl.key, columns, result: { ...result, pass: getSettings().prefs.passMark ?? 50 }, year: schoolYear(), role: 'custom' });
       if (!firstId) firstId = b.id;
     }
-    toast(picked.length > 1 ? `أُنشئ السجل لـ${countSections(picked.length)}` : 'أُنشئ السجل', { icon: 'check' });
-    if (tpl.key === 'blank' && picked.length === 1) router.replace(`/book/columns?id=${firstId}`);
-    else if (picked.length === 1) router.replace(`/book/${firstId}`);
+    toast(targets.length > 1 ? `أُنشئ السجل لـ${countSections(targets.length)}` : 'أُنشئ السجل', { icon: 'check' });
+    if (tpl.key === 'blank' && targets.length === 1) router.replace(`/book/columns?id=${firstId}`);
+    else if (targets.length === 1) router.replace(`/book/${firstId}`);
     else router.replace('/grades');
   };
 
@@ -96,6 +102,8 @@ export default function NewBook() {
         <Card tone="soft"><T size={13} color={c.softInk}>بعد الإنشاء تفتح صفحة الأعمدة: أضف الحقول والمعادلات كما تريد.</T></Card>
       ) : null}
       <SectionPicker sections={sections} picked={picked} onToggle={toggle} onAll={(all) => setPicked(all ? sections.map((x) => x.s.id) : [])} />
+      {subject ? <SubjectBar subjects={options} subject={subject} onChange={setSubj} label /> : null}
+      {targets.length < picked.length ? <T dim size={12}>{arDigits(picked.length - targets.length)} من الشعب المختارة لا تُدرَّس فيها «{subject}»، فلا يُنشأ لها.</T> : null}
       <Row gap={10}>
         <Button title="رجوع" variant="secondary" onPress={() => setTpl(null)} />
         <Button title="إنشاء السجل" icon="check" style={{ flex: 1 }} disabled={!ok} onPress={create} />

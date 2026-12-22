@@ -10,7 +10,7 @@ import { Pill, Ring, Stat } from '@/components/kit';
 import { PressScale } from '@/components/motion';
 import { Button, Card, Empty, Header, IconButton, Row, Screen, SectionTitle, T } from '@/components/ui';
 import { getTimetable, useQuery, useSettings, all } from '@/data/db';
-import { dashboard, sectionLabel } from '@/data/queries';
+import { dashboard, hasSubjects, sectionLabel, sectionSubjectLabel, subjectOf } from '@/data/queries';
 import { useSyncStatus } from '@/data/sync';
 import { useNow, useWide } from '@/lib/hooks';
 import { useTheme } from '@/lib/theme';
@@ -73,14 +73,14 @@ export default function Home() {
               <SectionTitle title={`يحتاجون متابعة (${arDigits(d.weakCount)})`} action={d.weakCount > d.weak.length ? 'التقارير' : undefined} onAction={() => router.push('/reports')} />
               <Card style={{ paddingVertical: 6 }}>
                 {d.weak.map((w, i) => (
-                  <PressScale key={w.student.id} onPress={() => router.push(`/student/${w.student.id}`)} scaleTo={0.98}
+                  <PressScale key={`${w.student.id}|${w.book.id}`} onPress={() => router.push(`/student/${w.student.id}`)} scaleTo={0.98}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
                     <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
                       <T weight="bold" size={14} color={c.accent}>{w.student.name.trim().replace(/^[إأآ]/, 'ا').charAt(0)}</T>
                     </View>
                     <View style={{ flex: 1 }}>
                       <T weight="bold" size={15} fit>{w.student.name}</T>
-                      <T dim size={12} lines={1}>{sectionLabel(w.student.section_id)} · {w.book.title}</T>
+                      <T dim size={12} lines={1}>{hasSubjects(w.student.section_id) ? `${subjectOf(w.book)} · ` : ''}{sectionLabel(w.student.section_id)} · {w.book.title}</T>
                     </View>
                     <Pill label={`راسب ${formatScore(w.value)}`} tone="bad" small />
                   </PressScale>
@@ -132,17 +132,19 @@ function NowCard({ now }: { now: Date }) {
   }
   const st = nowState(cfg, slots, now);
   const next = nextClass(cfg, slots, now);
-  const label = (s: Slot | null) => (s?.section_id ? sectionLabel(s.section_id) : s?.label) || 'فراغ';
+  const label = (s: Slot | null) => (s?.section_id ? sectionSubjectLabel(s) : s?.label) || 'فراغ';
 
   let kicker = '';
   let main = '';
   let sub = '';
   let sectionId: string | null = null;
+  let slot: Slot | null = null;
   if (st.kind === 'in') {
     kicker = `الحصة ${periodName(st.period)} الآن`;
     main = label(st.slot);
     sub = `تنتهي ${inMinutes(st.endsIn)}${st.slot?.room ? ` · ${arDigits(st.slot.room)}` : ''}`;
     sectionId = st.slot?.section_id ?? null;
+    slot = st.slot;
   } else if (next) {
     kicker = next.dayOffset === 0 ? `حصتك القادمة — ${periodName(next.slot.period)}` : next.dayOffset === 1 ? 'أول حصة غداً' : `حصتك القادمة — ${DAY_NAMES[new Date(now.getTime() + next.dayOffset * 86400000).getDay()]}`;
     main = label(next.slot);
@@ -150,11 +152,13 @@ function NowCard({ now }: { now: Date }) {
     sub = startsIn != null ? `تبدأ ${inMinutes(startsIn)}` : `الساعة ${formatClock(next.start)}`;
     if (next.slot.room) sub += ` · ${arDigits(next.slot.room)}`;
     sectionId = next.slot.section_id ?? null;
+    slot = next.slot;
   } else {
     kicker = 'الجدول';
     main = 'لا حصص قادمة';
     sub = 'أضف حصصك في تبويب الجدول';
   }
+  const subject = slot && hasSubjects(sectionId) ? subjectOf(slot) : undefined;
   return (
     <PressScale onPress={() => router.push('/schedule')} scaleTo={0.98} style={{ gap: 4, backgroundColor: 'rgba(255,255,255,0.07)', borderRadius: 22, padding: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)' }}>
       <Row gap={6}>
@@ -164,9 +168,10 @@ function NowCard({ now }: { now: Date }) {
       <T display size={28} color={c.heroInk} lines={1}>{main}</T>
       <T size={14} color={c.heroInk2}>{sub}</T>
       {sectionId ? (
-        <Row style={{ marginTop: 10 }} gap={8}>
+        <Row style={{ marginTop: 10, flexWrap: 'wrap' }} gap={8}>
           <HeroBtn icon="check-square" label="الحضور" onPress={() => router.push(`/attendance?section=${sectionId}`)} />
-          <HeroBtn icon="chart" label="الدرجات" onPress={() => router.push({ pathname: '/grades', params: { section: sectionId! } })} />
+          <HeroBtn icon="chart" label="الدرجات" onPress={() => router.push({ pathname: '/grades', params: { section: sectionId!, ...(subject ? { subject } : {}) } })} />
+          <HeroBtn icon="star" label="المشاركة" onPress={() => router.push({ pathname: '/activities', params: { section: sectionId!, ...(subject ? { subject } : {}) } } as never)} />
           <HeroBtn icon="users" label="الطلاب" onPress={() => router.push(`/section/${sectionId}`)} />
         </Row>
       ) : null}
@@ -198,6 +203,7 @@ function HeroBtn({ icon, label, onPress }: { icon: IconName; label: string; onPr
 const ACTIONS: { icon: IconName; label: string; href: string }[] = [
   { icon: 'check-square', label: 'الحضور', href: '/attendance' },
   { icon: 'chart', label: 'الدرجات', href: '/grades' },
+  { icon: 'star', label: 'النشاطات', href: '/activities' },
   { icon: 'pie', label: 'التقارير', href: '/reports' },
   { icon: 'clipboard', label: 'التحضير', href: '/plans' },
   { icon: 'shuffle', label: 'القرعة', href: '/picker' },
@@ -234,7 +240,7 @@ function LastExam({ d }: { d: ReturnType<typeof dashboard> }) {
       <Card onPress={() => router.push(`/book/${last.book.id}`)} style={{ gap: 14 }}>
         <View>
           <T weight="bold" size={17} lines={1}>{last.book.title}</T>
-          <T dim size={13}>{sectionLabel(last.book.section_id)} · {arDigits(last.column.name)}</T>
+          <T dim size={13}>{sectionSubjectLabel(last.book)} · {arDigits(last.column.name)}</T>
         </View>
         <Row gap={18}>
           <Ring value={rate} size={96} color={rate != null && rate < 50 ? tone.bad.ink : c.accent}>

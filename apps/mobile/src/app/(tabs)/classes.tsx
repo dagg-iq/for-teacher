@@ -1,4 +1,4 @@
-import { arDigits, countSections, countStudents, STAGE_LABEL } from '@nahj/shared';
+import { arDigits, classSubjects, countSections, countStudents, STAGE_LABEL, subjectsLabel } from '@nahj/shared';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -50,7 +50,7 @@ export default function Classes() {
               <View style={{ width: 6, alignSelf: 'stretch', borderRadius: 3, backgroundColor: hue(k.hue) }} />
               <View style={{ flex: 1 }}>
                 <T weight="bold" size={18}>{k.name}</T>
-                <T dim size={13}>{[k.subject, STAGE_LABEL[k.stage]].filter(Boolean).join(' · ')}</T>
+                <T dim size={13}>{[subjectsLabel(classSubjects(k)), STAGE_LABEL[k.stage]].filter(Boolean).join(' · ')}</T>
               </View>
               <Icon name="forward" size={18} color={c.ink3} />
             </PressScale>

@@ -1,4 +1,4 @@
-import { formatDayDate, isoDay, parseIsoDay } from '@nahj/shared';
+import { classSubjects, formatDayDate, isoDay, parseIsoDay, subjectName, type LessonPlan } from '@nahj/shared';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { Icon } from '@/components/icon';
@@ -7,6 +7,13 @@ import { Card, Empty, Fab, Header, Row, Screen, SectionTitle, T } from '@/compon
 import { all, get, useQuery } from '@/data/db';
 import { sectionLabel } from '@/data/queries';
 import { useTheme } from '@/lib/theme';
+
+/** «الرابع العلمي — الفيزياء» (المادة إن كانت للصف أكثر من واحدة) */
+function classLabel(p: LessonPlan): string {
+  const k = get('classes', p.class_id);
+  if (!k) return '';
+  return classSubjects(k).length > 1 ? `${k.name} — ${subjectName(k, p.subject)}` : k.name;
+}
 
 /** دفتر التحضير اليومي */
 export default function Plans() {
@@ -20,7 +27,7 @@ export default function Plans() {
       <Row>
         <View style={{ flex: 1 }}>
           <T weight="bold" size={16}>{p.title}</T>
-          <T dim size={13}>{formatDayDate(parseIsoDay(p.date))}{p.class_id ? ` · ${get('classes', p.class_id)?.name ?? ''}` : ''}</T>
+          <T dim size={13}>{formatDayDate(parseIsoDay(p.date))}{p.class_id ? ` · ${classLabel(p)}` : ''}</T>
         </View>
         {p.done ? <Pill small label="نُفّذ" tone="good" /> : p.date === today ? <Pill small label="اليوم" tone="info" /> : null}
         <Icon name="forward" size={18} color={c.ink3} />

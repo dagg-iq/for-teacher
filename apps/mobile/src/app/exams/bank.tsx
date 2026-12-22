@@ -9,10 +9,11 @@ import { View } from 'react-native';
 import { LTR } from '@/components/exam-items';
 import { Pill } from '@/components/kit';
 import { Button, Card, Chip, Empty, Field, Header, IconButton, Row, Screen, T } from '@/components/ui';
-import { all, get, remove, update, useQuery } from '@/data/db';
+import { all, get, update, useQuery } from '@/data/db';
 import { Alert } from '@/lib/dialog';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { removeWithUndo } from '@/lib/undo';
 
 export default function Bank() {
   const { c } = useTheme();
@@ -76,7 +77,7 @@ export default function Bank() {
                 {i.grade ? <Pill small label={EXAM_GRADE_LABEL[i.grade as ExamGrade] ?? i.grade} tone="info" /> : null}
                 <View style={{ flex: 1 }} />
                 {!picking ? <IconButton name="trash" label="حذف من البنك" size={32} onPress={() => Alert.alert('حذف من البنك؟', '', [
-                  { text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => remove('bank_items', i.id) },
+                  { text: 'إلغاء', style: 'cancel' }, { text: 'حذف', style: 'destructive', onPress: () => removeWithUndo('bank_items', i.id, 'حُذف السؤال') },
                 ])} /> : null}
               </Row>
               <T size={14} lines={3} style={LTR}>{itemPreview(i.body) || '—'}</T>

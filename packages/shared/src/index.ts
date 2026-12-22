@@ -13,3 +13,4 @@ export * from './sheet-import';
 export * from './exam';
 export * from './subjects';
 export * from './activities';
+export * from './message';

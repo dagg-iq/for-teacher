@@ -5,6 +5,7 @@
 import { router, useSegments } from 'expo-router';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSettings } from '@/data/db';
+import { subjectsLabel, teacherSubjects } from '@nahj/shared';
 import { useTheme } from '@/lib/theme';
 import { tap } from './motion';
 import { Icon, LogoMark, Wordmark, type IconName } from './icon';
@@ -20,6 +21,7 @@ const MAIN: { key: string; label: string; icon: IconName; href: string }[] = [
 
 const TOOLS: { key: string; label: string; icon: IconName; href: string }[] = [
   { key: 'attendance', label: 'الحضور والغياب', icon: 'check-square', href: '/attendance' },
+  { key: 'activities', label: 'النشاطات والمشاركة', icon: 'star', href: '/activities' },
   { key: 'reports', label: 'التقارير', icon: 'pie', href: '/reports' },
   { key: 'exams', label: 'إنشاء الأسئلة', icon: 'quiz', href: '/exams' },
   { key: 'plans', label: 'التحضير اليومي', icon: 'clipboard', href: '/plans' },
@@ -72,7 +74,7 @@ export function Sidebar() {
         </View>
         <View style={{ flex: 1 }}>
           <T weight="bold" size={13} lines={1}>{p?.name ?? 'ملفك'}</T>
-          <T dim size={11} lines={1}>{p?.school || p?.subject || 'الإعدادات'}</T>
+          <T dim size={11} lines={1}>{p?.school || subjectsLabel(teacherSubjects(p)) || 'الإعدادات'}</T>
         </View>
         <Icon name="settings" size={18} color={c.ink2} />
       </Pressable>

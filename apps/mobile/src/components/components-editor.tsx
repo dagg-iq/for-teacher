@@ -39,8 +39,8 @@ export function ComponentsEditor({ value, onChange }: { value: Component[]; onCh
 
 export const validComponents = (v: Component[]) => v.length > 0 && v.every((x) => x.name.trim() && x.max > 0);
 
-export function SectionPicker({ sections, picked, onToggle, onAll }: {
-  sections: { s: { id: string }; n: number }[]; picked: string[]; onToggle: (id: string) => void; onAll: (all: boolean) => void;
+export function SectionPicker({ sections, picked, onToggle, onAll, hint = 'اختر أكثر من شعبة لإنشاء السجلات لكل منها دفعة واحدة.' }: {
+  sections: { s: { id: string }; n: number }[]; picked: string[]; onToggle: (id: string) => void; onAll: (all: boolean) => void; hint?: string;
 }) {
   return (
     <View style={{ gap: 8 }}>
@@ -48,7 +48,7 @@ export function SectionPicker({ sections, picked, onToggle, onAll }: {
         <T weight="bold" size={14}>الشعب</T>
         <Chip small label={picked.length === sections.length ? 'إلغاء الكل' : 'الكل'} onPress={() => onAll(picked.length !== sections.length)} />
       </Row>
-      <T dim size={12}>اختر أكثر من شعبة لإنشاء السجلات لكل منها دفعة واحدة.</T>
+      <T dim size={12}>{hint}</T>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {sections.map(({ s, n }) => <Chip key={s.id} label={`${sectionLabel(s.id, true)} (${arDigits(n)})`} active={picked.includes(s.id)} onPress={() => onToggle(s.id)} />)}
       </View>

@@ -4,17 +4,18 @@
  */
 import {
   arDigits, ATTENDANCE_LABEL, columnStats, statValues, DAY_NAMES, formatClock, formatDate, formatDayDate, formatPercent, formatScore, isoDay,
-  MARK_LABEL, NOTE_KIND_LABEL, parseIsoDay, periodName, WEEK_ORDER, type AttendanceStatus, type Gradebook, type SheetRow,
+  ACTIVITY_KIND_LABEL, ACTIVITY_MARK_LABEL, classSubjects, MARK_LABEL, NOTE_KIND_LABEL, sameSubject, subjectName, subjectsLabel, teacherSubjects, parseIsoDay, periodName, WEEK_ORDER, type AttendanceStatus, type Gradebook, type SheetRow,
 } from '@nahj/shared';
 import { all, get, getSettings, getTimetable } from '@/data/db';
 const absAlert = () => getSettings().prefs.absenceAlert ?? 5;
 import {
-  absencesOf, attendanceDays, booksOfSection, deciderOf, sectionLabel, sectionReport, sheetOf, studentsOf,
+  absencesOf, attendanceDays, booksOfSection, deciderOf, hasSubjects, sectionLabel, sectionReport, sectionSubjectLabel, sheetOf, studentsOf, subjectOf, subjectsOf,
 } from '@/data/queries';
+import { RANGE_LABEL, rangeOf, sectionActivity, studentActivity, type RangeKey } from '@/data/activities';
 import { examDoc } from './exam';
 import { esc, type ExtraDef, type PrintBlock, type PrintDoc } from './render';
 
-export type DocKind = 'book' | 'report' | 'list' | 'student' | 'attendance' | 'timetable' | 'plan' | 'exam';
+export type DocKind = 'book' | 'report' | 'list' | 'student' | 'attendance' | 'timetable' | 'plan' | 'exam' | 'activities';
 
 export const DOC_LABEL: Record<DocKind, string> = {
   book: 'سجل الدرجات',
@@ -25,6 +26,7 @@ export const DOC_LABEL: Record<DocKind, string> = {
   timetable: 'جدول الحصص',
   plan: 'التحضير اليومي',
   exam: 'ورقة الأسئلة',
+  activities: 'سجل النشاطات والمشاركة',
 };
 
 type Extras = Record<string, number | boolean | string>;
@@ -112,8 +114,8 @@ export function bookDoc(bookId: string, ex: Extras): PrintDoc {
     },
   ];
   return {
-    kind: 'book', title: book.title, subtitle: sectionLabel(book.section_id), fileName: `${book.title} - ${sectionLabel(book.section_id)}`,
-    sectionId: book.section_id, wide: cols.length > 5, blocks,
+    kind: 'book', title: book.title, subtitle: sectionLabel(book.section_id), fileName: `${book.title} - ${sectionSubjectLabel(book).replace(' — ', ' - ')}`,
+    sectionId: book.section_id, subject: subjectOf(book), wide: cols.length > 5, blocks,
     extras: [
       { key: 'result', label: 'عمود النتيجة (ناجح/راسب)', kind: 'toggle', def: true },
       { key: 'rank', label: 'عمود الترتيب', kind: 'toggle', def: false },
@@ -123,8 +125,9 @@ export function bookDoc(bookId: string, ex: Extras): PrintDoc {
 }
 
 // ------------------------------------------------------------------ تقرير الشعبة
-export function reportDoc(sectionId: string, ex: Extras): PrintDoc {
-  const rep = sectionReport(sectionId);
+export function reportDoc(sectionId: string, ex: Extras, subject?: string): PrintDoc {
+  const rep = sectionReport(sectionId, subject);
+  const act = sectionActivity(sectionId, subject);
   const skipMonths = !!ex.noMonths;
   const skipEmpty = ex.skipEmpty !== false;
   const stages = rep.stages.filter((s) => (!skipMonths || s.book.role !== 'month') && (!skipEmpty || s.stats?.count));
@@ -168,13 +171,17 @@ export function reportDoc(sectionId: string, ex: Extras): PrintDoc {
       html: `${h3('درجات حرجة تنتظر القرار')}${table(['السجل', 'العدد'], critical.map((s) => [td(esc(s.book.title), 'txt'), td(arDigits(s.critical))]))}`,
     },
     {
+      id: 'activities', title: 'النشاطات والمشاركة', on: false, empty: act.empty ? 'لا نشاطات' : null,
+      html: `${h3('النشاطات والمشاركة')}${activityTotals(act.rows)}`,
+    },
+    {
       id: 'absences', title: 'الغياب', empty: rep.absences.length ? null : 'لا غيابات',
       html: `${h3('الغياب والتأخير')}${table(['ت', 'اسم الطالب', 'غائب', 'متأخر', 'مُجاز'], rep.absences.map((a, i) => [td(arDigits(i + 1)), td(esc(a.student.name), 'name'), td(arDigits(a.absent), a.absent >= absAlert() ? 'fail' : ''), td(arDigits(a.late)), td(arDigits(a.excused))]))}`,
     },
   ];
   return {
-    kind: 'report', title: 'تقرير الشعبة', subtitle: sectionLabel(sectionId), fileName: `تقرير ${sectionLabel(sectionId)}`,
-    sectionId, wide: stages.length > 5, blocks,
+    kind: 'report', title: 'تقرير الشعبة', subtitle: sectionLabel(sectionId), fileName: `تقرير ${sectionLabel(sectionId)}${subject ? ` - ${subject}` : ''}`,
+    sectionId, subject, wide: stages.length > 5, blocks,
     extras: [
       { key: 'skipEmpty', label: 'إخفاء السجلات التي لا درجات فيها بعد', kind: 'toggle', def: true },
       { key: 'noMonths', label: 'إخفاء الأشهر (السعي والنصف فقط)', kind: 'toggle', def: false },
@@ -217,7 +224,10 @@ export function studentDoc(studentId: string, ex: Extras): PrintDoc {
   const s = get('students', studentId);
   if (!s) throw new Error('الطالب غير موجود');
   const bs = booksOfSection(s.section_id);
-  const books = [...bs.sets.flatMap((x) => x.books), ...bs.loose];
+  // سجلات كل مادة معاً، بترتيب السنة
+  const order = subjectsOf(s.section_id);
+  const at = (b: Gradebook) => order.findIndex((x) => sameSubject(x, subjectOf(b)));
+  const books = [...bs.sets.flatMap((x) => x.books), ...bs.loose].sort((a, b) => at(a) - at(b));
   const parts = books.map((b) => {
     const r = sheetOf(b).find((x) => x.student.id === s.id);
     if (!r) return '';
@@ -225,7 +235,7 @@ export function studentDoc(studentId: string, ex: Extras): PrintDoc {
     const dec = deciderOf(b);
     const filled = cols.some((c) => r.values[c.id] != null || r.marks[c.id]);
     if (!filled && ex.skipEmpty !== false) return '';
-    return `${h3(b.title)}${table([...cols.map((c) => arDigits(c.name)), ...(dec ? ['النتيجة'] : [])], [[
+    return `${h3(hasSubjects(b.section_id) ? `${subjectOf(b)} — ${b.title}` : b.title)}${table([...cols.map((c) => arDigits(c.name)), ...(dec ? ['النتيجة'] : [])], [[
       ...cols.map((c) => { const x = cellOf(r, c.id); return td(esc(x.text || '—'), x.mark ? 'mark' : c.id === dec?.id && r.verdict && !r.verdict.pass ? 'fail' : ''); }),
       ...(dec ? [td(esc(r.verdict?.label ?? '—'), r.verdict && !r.verdict.pass ? 'fail' : '')] : []),
     ]], { small: cols.map((c) => arDigits(c.max)) })}`;
@@ -233,6 +243,7 @@ export function studentDoc(studentId: string, ex: Extras): PrintDoc {
   const ab = absencesOf(s.id);
   const notes = all('student_notes').filter((x) => x.student_id === s.id).sort((a, b) => b.date.localeCompare(a.date));
   const days = ab.rows.filter((a) => a.status !== 'present');
+  const acts = studentActivity(s.id).filter((x) => x.items.some((i) => i.mark) || x.events.length);
   return {
     kind: 'student', title: 'تقرير الطالب', subtitle: s.name, fileName: `تقرير ${s.name}`, sectionId: s.section_id,
     blocks: [
@@ -241,6 +252,13 @@ export function studentDoc(studentId: string, ex: Extras): PrintDoc {
         html: `<div class="atom para">الاسم: <b>${esc(s.name)}</b> · الصف والشعبة: <b>${esc(sectionLabel(s.section_id))}</b>${s.parent_phone ? ` · هاتف ولي الأمر: <b>${esc(arDigits(s.parent_phone))}</b>` : ''}</div>`,
       },
       { id: 'grades', title: 'الدرجات', empty: parts ? null : 'لا درجات بعد', html: parts },
+      {
+        id: 'activities', title: 'النشاطات والمشاركة', empty: acts.length ? null : 'لا نشاطات',
+        html: acts.map((x) => `${h3(`النشاطات والمشاركة${acts.length > 1 ? ` — ${x.subject}` : ''}`)}${x.items.some((i) => i.mark) ? table(['النشاط', 'النوع', 'التاريخ', 'الدرجة'], x.items.filter((i) => i.mark).map((i) => [
+          td(esc(i.activity.title), 'txt'), td(ACTIVITY_KIND_LABEL[i.activity.kind] ?? 'نشاط'), td(esc(formatDate(parseIsoDay(i.activity.date)))),
+          td(i.mark!.mark ? ACTIVITY_MARK_LABEL[i.mark!.mark] : `${num(i.mark!.value)} / ${arDigits(i.activity.max)}`, i.mark!.mark ? 'mark' : ''),
+        ])) : ''}<div class="atom para">${[x.total.max ? `المجموع: <b>${num(x.total.got)} من ${arDigits(x.total.max)} (${formatPercent(x.total.pct ?? 0)})</b>` : '', x.events.length ? `نقاط المشاركة: <b>${num(x.points.total)}</b>${x.points.asked ? ` — أجاب ${arDigits(x.points.answers)} من ${arDigits(x.points.asked)}` : ''}` : ''].filter(Boolean).join(' · ')}</div>`).join(''),
+      },
       {
         id: 'attendance', title: 'ملخص الحضور',
         html: `${h3('الحضور')}${stats([['أيام مسجّلة', arDigits(ab.days)], ['غائب', arDigits(ab.absent)], ['متأخر', arDigits(ab.late)], ['مُجاز', arDigits(ab.excused)]])}`,
@@ -312,18 +330,18 @@ export function timetableDoc(): PrintDoc {
   const body = days.map((d) => `<tr><th>${DAY_NAMES[d]}</th>${cfg.periods.map((_, i) => {
     const sl = slots.find((x) => x.day === d && x.period === i);
     if (!sl) return '<td></td>';
-    const label = sl.section_id ? sectionLabel(sl.section_id) : sl.label ?? '';
+    const label = sl.section_id ? sectionSubjectLabel(sl) : sl.label ?? '';
     return `<td style="height:16mm">${esc(label)}${sl.room ? `<small class="muted" style="display:block">${esc(arDigits(sl.room))}</small>` : ''}</td>`;
   }).join('')}</tr>`).join('');
   const load = new Map<string, number>();
-  for (const s of slots) if (s.section_id) load.set(s.section_id, (load.get(s.section_id) ?? 0) + 1);
+  for (const s of slots) { const k = s.section_id ? sectionSubjectLabel(s) : ''; if (k) load.set(k, (load.get(k) ?? 0) + 1); }
   return {
     kind: 'timetable', title: 'جدول الحصص الأسبوعي', subtitle: p ? `${p.gender === 'f' ? 'المدرّسة' : 'المدرّس'}: ${p.name}` : '', fileName: 'جدول الحصص',
     wide: true,
     blocks: [
       { id: 'grid', title: 'الجدول', html: `<table class="t"><thead>${head}</thead><tbody>${body}</tbody></table>` },
       { id: 'times', title: 'أوقات الحصص', on: false, html: `${h3('أوقات الحصص')}${table(['الحصة', 'من', 'إلى'], cfg.periods.map((pp, i) => [td(periodName(i)), td(formatClock(pp.start, true)), td(formatClock(pp.end, true))]))}` },
-      { id: 'load', title: 'النصاب الأسبوعي', empty: load.size ? null : 'لا حصص', html: `${h3('النصاب الأسبوعي')}${table(['الشعبة', 'عدد الحصص'], [...load.entries()].map(([sid, n]) => [td(esc(sectionLabel(sid)), 'txt'), td(arDigits(n))]))}` },
+      { id: 'load', title: 'النصاب الأسبوعي', empty: load.size ? null : 'لا حصص', html: `${h3('النصاب الأسبوعي')}${table(['الشعبة', 'عدد الحصص'], [...load.entries()].map(([name, n]) => [td(esc(name), 'txt'), td(arDigits(n))]))}` },
     ],
     signers: [{ role: p?.gender === 'f' ? 'المدرّسة' : 'المدرّس', name: p?.name ?? '' }, { role: 'مدير المدرسة', name: p?.principal ?? '' }],
   };
@@ -341,8 +359,8 @@ export function planDoc(planId: string): PrintDoc {
     html: `<table class="t"><tbody><tr><th style="width:26%">${label}</th><td class="txt" style="line-height:1.9">${lines(v)}</td></tr></tbody></table>`,
   });
   return {
-    kind: 'plan', title: p.title, subtitle: `${formatDayDate(parseIsoDay(p.date))}${k ? ` — ${k.name}` : ''}${(p.section_ids ?? []).length ? ` (${(p.section_ids ?? []).map((s) => sectionLabel(s, true)).join('، ')})` : ''}`,
-    fileName: `تحضير ${p.title}`,
+    kind: 'plan', title: p.title, subtitle: `${formatDayDate(parseIsoDay(p.date))}${k ? ` — ${k.name}${classSubjects(k).length > 1 ? ` — ${subjectName(k, p.subject)}` : ''}` : ''}${(p.section_ids ?? []).length ? ` (${(p.section_ids ?? []).map((s) => sectionLabel(s, true)).join('، ')})` : ''}`,
+    fileName: `تحضير ${p.title}`, subject: subjectName(k, p.subject) || subjectsLabel(teacherSubjects(prof)),
     blocks: [
       part('objectives', 'الأهداف السلوكية', p.objectives),
       part('materials', 'الوسائل التعليمية', p.materials),
@@ -355,15 +373,50 @@ export function planDoc(planId: string): PrintDoc {
   };
 }
 
-export function buildDoc(kind: DocKind, id: string | undefined, ex: Extras): PrintDoc {
+// ------------------------------------------------------------------ النشاطات والمشاركة
+function activityTotals(rows: ReturnType<typeof sectionActivity>['rows']) {
+  return table(['ت', 'اسم الطالب', 'مجموع النشاطات', 'النسبة', 'لم يسلّم', 'نقاط المشاركة', 'أجاب / سُئل'], rows.map((r, i) => [
+    td(arDigits(i + 1)), td(esc(r.student.name), 'name'),
+    td(r.activities.max ? `${num(r.activities.got)} / ${arDigits(r.activities.max)}` : ''), td(r.activities.pct == null ? '' : formatPercent(r.activities.pct)),
+    td(r.activities.missing ? arDigits(r.activities.missing) : '', r.activities.missing ? 'fail' : ''), td(r.points.count ? num(r.points.total) : ''),
+    td(r.points.asked ? `${arDigits(r.points.answers)} / ${arDigits(r.points.asked)}` : ''),
+  ]));
+}
+
+export function activitiesDoc(sectionId: string, ex: Extras, subject?: string): PrintDoc {
+  const key = (['month', '30', 'year'].includes(String(ex.range)) ? String(ex.range) : 'year') as RangeKey;
+  const act = sectionActivity(sectionId, subject, rangeOf(key));
+  const list = act.list.slice().reverse();
+  const dd = (d: string) => arDigits(`${Number(d.slice(8))}/${Number(d.slice(5, 7))}`);
+  const matrix = table(['ت', 'اسم الطالب', ...list.map((a) => a.title), 'المجموع', ...(ex.points === false ? [] : ['المشاركة'])], act.rows.map((r, i) => [
+    td(arDigits(i + 1)), td(esc(r.student.name), 'name'),
+    ...list.map((a) => { const m = act.marks.get(a.id)?.get(r.student.id); return td(m?.mark ? ACTIVITY_MARK_LABEL[m.mark] : num(m?.value), m?.mark ? 'mark' : ''); }),
+    td(r.activities.max ? `${num(r.activities.got)} / ${arDigits(r.activities.max)}` : ''), ...(ex.points === false ? [] : [td(r.points.count ? num(r.points.total) : '')]),
+  ]), { small: ['', '', ...list.map((a) => `${arDigits(a.max)} · ${dd(a.date)}`)] });
+  return {
+    kind: 'activities', title: 'سجل النشاطات والمشاركة', subtitle: `${sectionLabel(sectionId)} — ${RANGE_LABEL[key]}`, fileName: `نشاطات ${sectionLabel(sectionId)}${subject ? ` - ${subject}` : ''}`,
+    sectionId, subject, wide: list.length > 5,
+    blocks: [
+      { id: 'matrix', title: 'درجات النشاطات', empty: act.rows.length && list.length ? null : 'لا نشاطات في المدة', html: matrix },
+      { id: 'totals', title: 'المجموع والمشاركة', on: !list.length, empty: act.empty ? 'لا بيانات في المدة' : null, html: `${h3('المجموع والمشاركة')}${activityTotals(act.rows)}` },
+    ],
+    extras: [
+      { key: 'range', label: 'المدة', kind: 'choice', def: 'year', choices: [{ key: 'month', label: 'هذا الشهر' }, { key: '30', label: 'آخر ٣٠ يوماً' }, { key: 'year', label: 'كل السنة' }] },
+      { key: 'points', label: 'عمود نقاط المشاركة', kind: 'toggle', def: true },
+    ],
+  };
+}
+
+export function buildDoc(kind: DocKind, id: string | undefined, ex: Extras, subject?: string): PrintDoc {
   switch (kind) {
     case 'book': return bookDoc(id!, ex);
-    case 'report': return reportDoc(id!, ex);
+    case 'report': return reportDoc(id!, ex, subject);
     case 'list': return listDoc(id!, ex);
     case 'student': return studentDoc(id!, ex);
     case 'attendance': return attendanceDoc(id!, ex);
     case 'timetable': return timetableDoc();
     case 'plan': return planDoc(id!);
+    case 'activities': return activitiesDoc(id!, ex, subject);
     case 'exam': return examDoc(id!, ex);
   }
 }

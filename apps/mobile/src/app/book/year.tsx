@@ -1,21 +1,22 @@
-import { arDigits, buildYearSet, COMPONENT_PRESETS, countSections, type Component } from '@nahj/shared';
+import { arDigits, buildYearSet, COMPONENT_PRESETS, countSections, sameSubject, uniqueSubjects, type Component } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { ComponentsEditor, SectionPicker, validComponents } from '@/components/components-editor';
 import { Icon } from '@/components/icon';
 import { Stepper, ToggleRow } from '@/components/kit';
+import { SubjectBar } from '@/components/subject-bar';
 import { Button, Card, Empty, Header, Row, Screen, Segmented, T } from '@/components/ui';
 import { count, getSettings, useQuery } from '@/data/db';
 import { createYearSet } from '@/data/grades';
-import { allSections, booksOfSection } from '@/data/queries';
+import { allSections, booksOfSection, hasSubjects, subjectsOf } from '@/data/queries';
 import { useTheme } from '@/lib/theme';
 import { Alert } from '@/lib/dialog';
 import { toast } from '@/lib/toast';
 
 /** إعداد سجلات السنة: الحقول مرة واحدة، فتُنشأ كل السجلات مترابطة لكل شعبة مختارة */
 export default function YearSetup() {
-  const { section } = useLocalSearchParams<{ section?: string }>();
+  const { section, subject: preset } = useLocalSearchParams<{ section?: string; subject?: string }>();
   const { c } = useTheme();
   const sections = useQuery(() => allSections().map((s) => ({ s, n: count('students', (x) => x.section_id === s.id) })));
   const [picked, setPicked] = useState<string[]>(section ? [section] : sections.length === 1 ? [sections[0].s.id] : []);
@@ -30,7 +31,15 @@ export default function YearSetup() {
   const total = components.reduce((s, x) => s + (x.max || 0), 0);
   const plan = { components, midComponents: midSame === 'same' ? components : undefined, pass, boostBelow: boost ? below : 0, withFinal: final, round: prefs.rounding ?? 'int' };
   const preview = useMemo(() => (validComponents(components) ? buildYearSet(plan) : []), [JSON.stringify(plan)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const existing = picked.filter((id) => booksOfSection(id).sets.length > 0).length;
+  // المادة: تظهر فقط إن كانت لإحدى الشعب المختارة أكثر من مادة
+  const [subj, setSubj] = useState<string | null>(preset ?? null);
+  const options = uniqueSubjects(picked.flatMap((id) => subjectsOf(id)));
+  const multi = picked.some((id) => hasSubjects(id));
+  const subject = multi ? options.find((x) => sameSubject(x, subj)) ?? options[0] : undefined;
+  // شعبة لا تُدرَّس فيها هذه المادة لا تُنشأ لها سجلات
+  const targets = subject ? picked.filter((id) => subjectsOf(id).some((x) => sameSubject(x, subject))) : picked;
+  const skipped = picked.length - targets.length;
+  const existing = targets.filter((id) => booksOfSection(id, false, subject).sets.length > 0).length;
 
   if (!sections.length) {
     return (
@@ -52,9 +61,9 @@ export default function YearSetup() {
     doCreate();
   };
   const doCreate = () => {
-    const ids = createYearSet(picked, plan);
-    toast(picked.length > 1 ? `أُنشئت السجلات لـ${countSections(picked.length)}` : 'أُنشئت سجلات السنة', { icon: 'check' });
-    if (picked.length === 1) router.replace(`/book/${ids[0]}`);
+    const ids = createYearSet(targets, plan, subject);
+    toast(targets.length > 1 ? `أُنشئت السجلات لـ${countSections(targets.length)}` : 'أُنشئت سجلات السنة', { icon: 'check' });
+    if (targets.length === 1) router.replace(`/book/${ids[0]}`);
     else router.replace('/grades');
   };
 
@@ -92,7 +101,9 @@ export default function YearSetup() {
       <View style={{ gap: 8 }}>
         <T weight="bold" size={15}>{arDigits('4.')} الشعب</T>
         <SectionPicker sections={sections} picked={picked} onToggle={(id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))} onAll={(all) => setPicked(all ? sections.map((x) => x.s.id) : [])} />
-        {existing ? <T size={12} color={c.ink2}>تنبيه: {arDigits(existing)} من الشعب المختارة لديها سجلات سنة سابقة — ستُضاف مجموعة جديدة بجانبها.</T> : null}
+        {multi && subject ? <SubjectBar subjects={options} subject={subject} onChange={setSubj} label /> : null}
+        {skipped ? <T size={12} color={c.ink2}>{arDigits(skipped)} من الشعب المختارة لا تُدرَّس فيها «{subject}»، فلا تُنشأ لها.</T> : null}
+        {existing ? <T size={12} color={c.ink2}>تنبيه: {arDigits(existing)} من الشعب المختارة لديها سجلات سنة سابقة{subject ? ' في هذه المادة' : ''} — ستُضاف مجموعة جديدة بجانبها.</T> : null}
       </View>
 
       {preview.length ? (
@@ -110,7 +121,7 @@ export default function YearSetup() {
         </Card>
       ) : null}
 
-      <Button title={picked.length ? `إنشاء السجلات (${countSections(picked.length)})` : 'اختر شعبة'} icon="check" disabled={!picked.length || !validComponents(components)} onPress={create} />
+      <Button title={targets.length ? `إنشاء السجلات (${countSections(targets.length)})` : 'اختر شعبة'} icon="check" disabled={!targets.length || !validComponents(components)} onPress={create} />
     </Screen>
   );
 }

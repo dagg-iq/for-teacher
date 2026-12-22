@@ -10,12 +10,13 @@ import { Pill, SearchBar } from '@/components/kit';
 import { PressScale, tap } from '@/components/motion';
 import { Sheet, SheetItem } from '@/components/sheet';
 import { Button, Card, Chip, Empty, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
-import { all, getSettings, getTimetable, remove, upsertMany, useQuery, useSettings } from '@/data/db';
-import { allSections, attendanceId, attendanceLog, attendanceOn, sectionLabel, studentsOf, type DayLog } from '@/data/queries';
+import { all, getSettings, getTimetable, upsertMany, useQuery, useSettings } from '@/data/db';
+import { allSections, attendanceId, attendanceLog, attendanceOn, sectionLabel, studentsOf, subjectOf, subjectsOf, type DayLog } from '@/data/queries';
 import { Alert } from '@/lib/dialog';
 import { exportAttendanceXlsx } from '@/lib/export';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { removeWithUndo } from '@/lib/undo';
 
 const TONE = { present: 'good', absent: 'bad', late: 'warn', excused: 'info' } as const;
 type Tab = 'take' | 'log';
@@ -54,7 +55,7 @@ export default function AttendanceScreen() {
           setMenu(false);
           Alert.alert('مسح تسجيل هذا اليوم؟', 'يُحذف حضور هذا اليوم لهذه الشعبة كأنه لم يُسجَّل.', [
             { text: 'إلغاء', style: 'cancel' },
-            { text: 'مسح', style: 'destructive', onPress: () => { for (const a of attendanceOn(sectionId, date).values()) remove('attendance', a.id); toast('مُسح تسجيل اليوم', { icon: 'trash' }); } },
+            { text: 'مسح', style: 'destructive', onPress: () => { removeWithUndo('attendance', [...attendanceOn(sectionId, date).values()].map((a) => a.id), 'مُسح تسجيل اليوم'); } },
           ]);
         }} />
       ) : null}
@@ -151,6 +152,10 @@ function Take({ sectionId, date, onDate }: { sectionId: string; date: string; on
   for (const s of students) counts[statusOf(s.id)]++;
   const absentees = students.filter((s) => statusOf(s.id) === 'absent');
   const prof = getSettings().profile;
+  // مادة الحصة الجارية، أو مادة الشعبة الوحيدة؛ وإلا بلا مادة (الحضور للشعبة كلها)
+  const slotNow = nowState(getTimetable(), all('slots'), new Date());
+  const taught = subjectsOf(sectionId);
+  const shareSubject = slotNow.kind === 'in' && slotNow.slot?.section_id === sectionId ? subjectOf(slotNow.slot) : taught.length === 1 ? taught[0] : '';
 
   return (
     <>
@@ -214,7 +219,7 @@ function Take({ sectionId, date, onDate }: { sectionId: string; date: string; on
             : <Button title="حفظ: الباقون حاضرون" icon="check" style={{ flex: 1 }} onPress={saveRest} />}
           {absentees.length ? (
             <Button title="مشاركة الغائبين" icon="share" variant="secondary" onPress={() => Share.share({
-              message: `الغائبون — ${sectionLabel(sectionId)}${prof?.subject ? ` — ${prof.subject}` : ''}\n${formatDayDate(parseIsoDay(date)).replace(/[⁦⁩]/g, '')}:\n${absentees.map((s, i) => `${arDigits(i + 1)}. ${s.name}`).join('\n')}${prof?.name ? `\n\n${prof.gender === 'f' ? 'المدرّسة' : 'المدرّس'} ${prof.name}` : ''}`,
+              message: `الغائبون — ${sectionLabel(sectionId)}${shareSubject ? ` — ${shareSubject}` : ''}\n${formatDayDate(parseIsoDay(date)).replace(/[⁦⁩]/g, '')}:\n${absentees.map((s, i) => `${arDigits(i + 1)}. ${s.name}`).join('\n')}${prof?.name ? `\n\n${prof.gender === 'f' ? 'المدرّسة' : 'المدرّس'} ${prof.name}` : ''}`,
             }).catch(() => {})} />
           ) : null}
         </Row>
