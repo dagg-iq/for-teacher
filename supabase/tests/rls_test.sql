@@ -168,3 +168,26 @@ do $$ begin
   if (select count(*) from public.exams) <> 0 or (select count(*) from public.bank_items) <> 0 then raise exception 'B sees A exams'; end if;
 end $$;
 reset role;
+-- النشاطات والمشاركة: لصاحبها فقط، والقيود، وآخر تعديل يفوز، وحذف بياناتي
+set role authenticated;
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);
+insert into public.activities (id, section_id, title, date, updated_at) values ('dddddddd-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-0000000000aa', 'واجب', '2026-12-01', '2026-12-02');
+insert into public.activity_marks (id, activity_id, student_id, value) values ('a|s', 'dddddddd-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-0000000000bb', 7.5);
+insert into public.points (id, student_id, section_id, date) values ('dddddddd-0000-0000-0000-000000000002', 'dddddddd-0000-0000-0000-0000000000bb', 'dddddddd-0000-0000-0000-0000000000aa', '2026-12-01');
+do $$ begin
+  update public.activities set title = 'قديم', updated_at = '2026-12-01' where id = 'dddddddd-0000-0000-0000-000000000001';
+  if (select title from public.activities) <> 'واجب' then raise exception 'older edit won'; end if;
+  begin update public.points set value = 101; raise exception 'value 101 accepted'; exception when check_violation then null; end;
+  begin update public.activities set max = 0, updated_at = now(); raise exception 'max 0 accepted'; exception when check_violation then null; end;
+  begin update public.activity_marks set mark = 'weird'; raise exception 'bad mark accepted'; exception when check_violation then null; end;
+end $$;
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
+do $$ begin
+  if (select count(*) from public.activities) + (select count(*) from public.activity_marks) + (select count(*) from public.points) <> 0 then raise exception 'B sees A activities'; end if;
+end $$;
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);
+select public.delete_my_data();
+do $$ begin
+  if (select count(*) from public.activities) + (select count(*) from public.activity_marks) + (select count(*) from public.points) <> 0 then raise exception 'delete_my_data left rows'; end if;
+end $$;
+reset role;

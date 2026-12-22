@@ -8,6 +8,7 @@ CREATE TABLE "classes" (
   "name" NVARCHAR2(500),
   "stage" NVARCHAR2(500),
   "subject" NVARCHAR2(500),
+  "more_subjects" CLOB CHECK ("more_subjects" IS JSON),
   "hue" NUMBER(10),
   "sort" NUMBER(10),
   "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
@@ -23,6 +24,7 @@ CREATE TABLE "sections" (
   "class_id" VARCHAR2(36),
   "name" NVARCHAR2(500),
   "room" NVARCHAR2(500),
+  "subjects" CLOB CHECK ("subjects" IS JSON),
   "sort" NUMBER(10),
   "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
   "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
@@ -41,6 +43,7 @@ CREATE TABLE "students" (
   "notes" NCLOB,
   "gender" NVARCHAR2(500),
   "sort" NUMBER(10),
+  "history" CLOB CHECK ("history" IS JSON),
   "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
   "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
   "deleted" NUMBER(1) DEFAULT 0 NOT NULL,
@@ -52,6 +55,7 @@ CREATE TABLE "gradebooks" (
   "id" VARCHAR2(36) PRIMARY KEY,
   "owner_id" VARCHAR2(64) NOT NULL,
   "section_id" VARCHAR2(36),
+  "subject" NVARCHAR2(500),
   "title" NVARCHAR2(500),
   "template" NVARCHAR2(500),
   "columns" CLOB CHECK ("columns" IS JSON),
@@ -106,6 +110,7 @@ CREATE TABLE "slots" (
   "day" NUMBER(10),
   "period" NUMBER(10),
   "section_id" VARCHAR2(36),
+  "subject" NVARCHAR2(500),
   "label" NVARCHAR2(500),
   "room" NVARCHAR2(500),
   "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
@@ -137,6 +142,7 @@ CREATE TABLE "lesson_plans" (
   "owner_id" VARCHAR2(64) NOT NULL,
   "date" VARCHAR2(10),
   "class_id" VARCHAR2(36),
+  "subject" NVARCHAR2(500),
   "section_ids" CLOB CHECK ("section_ids" IS JSON),
   "title" NVARCHAR2(500),
   "objectives" NCLOB,
@@ -166,6 +172,94 @@ CREATE TABLE "student_notes" (
   "synced_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
 );
 CREATE INDEX "student_notes_owner_synced" ON "student_notes" ("owner_id", "synced_at");
+
+CREATE TABLE "exams" (
+  "id" VARCHAR2(36) PRIMARY KEY,
+  "owner_id" VARCHAR2(64) NOT NULL,
+  "title" NVARCHAR2(500),
+  "grade" NVARCHAR2(500),
+  "kind" NVARCHAR2(500),
+  "total" BINARY_DOUBLE,
+  "doc" CLOB CHECK ("doc" IS JSON),
+  "status" NVARCHAR2(500),
+  "section_ids" CLOB CHECK ("section_ids" IS JSON),
+  "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "deleted" NUMBER(1) DEFAULT 0 NOT NULL,
+  "synced_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
+);
+CREATE INDEX "exams_owner_synced" ON "exams" ("owner_id", "synced_at");
+
+CREATE TABLE "bank_items" (
+  "id" VARCHAR2(36) PRIMARY KEY,
+  "owner_id" VARCHAR2(64) NOT NULL,
+  "kind" NVARCHAR2(500),
+  "body" CLOB CHECK ("body" IS JSON),
+  "grade" NVARCHAR2(500),
+  "unit" NVARCHAR2(500),
+  "skill" NVARCHAR2(500),
+  "difficulty" NVARCHAR2(500),
+  "tags" CLOB CHECK ("tags" IS JSON),
+  "used_in" CLOB CHECK ("used_in" IS JSON),
+  "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "deleted" NUMBER(1) DEFAULT 0 NOT NULL,
+  "synced_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
+);
+CREATE INDEX "bank_items_owner_synced" ON "bank_items" ("owner_id", "synced_at");
+
+CREATE TABLE "activities" (
+  "id" VARCHAR2(36) PRIMARY KEY,
+  "owner_id" VARCHAR2(64) NOT NULL,
+  "section_id" VARCHAR2(36),
+  "subject" NVARCHAR2(500),
+  "title" NVARCHAR2(500),
+  "kind" NVARCHAR2(500),
+  "max" BINARY_DOUBLE,
+  "date" VARCHAR2(10),
+  "due" VARCHAR2(10),
+  "note" NCLOB,
+  "counted" NUMBER(1) DEFAULT 0 NOT NULL,
+  "batch_id" VARCHAR2(36),
+  "posted" CLOB CHECK ("posted" IS JSON),
+  "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "deleted" NUMBER(1) DEFAULT 0 NOT NULL,
+  "synced_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
+);
+CREATE INDEX "activities_owner_synced" ON "activities" ("owner_id", "synced_at");
+
+CREATE TABLE "activity_marks" (
+  "id" VARCHAR2(200) PRIMARY KEY,
+  "owner_id" VARCHAR2(64) NOT NULL,
+  "activity_id" VARCHAR2(36),
+  "student_id" VARCHAR2(36),
+  "value" BINARY_DOUBLE,
+  "mark" NVARCHAR2(500),
+  "note" NCLOB,
+  "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "deleted" NUMBER(1) DEFAULT 0 NOT NULL,
+  "synced_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
+);
+CREATE INDEX "activity_marks_owner_synced" ON "activity_marks" ("owner_id", "synced_at");
+
+CREATE TABLE "points" (
+  "id" VARCHAR2(36) PRIMARY KEY,
+  "owner_id" VARCHAR2(64) NOT NULL,
+  "student_id" VARCHAR2(36),
+  "section_id" VARCHAR2(36),
+  "subject" NVARCHAR2(500),
+  "date" VARCHAR2(10),
+  "value" BINARY_DOUBLE,
+  "reason" NVARCHAR2(500),
+  "note" NCLOB,
+  "created_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "updated_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+  "deleted" NUMBER(1) DEFAULT 0 NOT NULL,
+  "synced_at" TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
+);
+CREATE INDEX "points_owner_synced" ON "points" ("owner_id", "synced_at");
 
 CREATE TABLE "teacher_settings" (
   "owner_id" VARCHAR2(64) PRIMARY KEY,

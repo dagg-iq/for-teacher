@@ -23,7 +23,10 @@ export const STAGE_LABEL: Record<Stage, string> = {
 export interface SchoolClass extends Base {
   name: string;
   stage: Stage;
+  /** المادة الأساسية للصف */
   subject: string;
+  /** مواد أخرى يدرّسها المدرس للصف نفسه (لا تكرر subject) */
+  more_subjects?: string[] | null;
   /** رقم لون التمييز في classHues */
   hue: number;
   sort: number;
@@ -34,6 +37,8 @@ export interface Section extends Base {
   class_id: string;
   name: string;
   room?: string | null;
+  /** مواد هذه الشعبة إن اختلفت عن مواد صفها (null = كل مواد الصف) */
+  subjects?: string[] | null;
   sort: number;
 }
 
@@ -111,6 +116,8 @@ export interface ResultRule {
 /** سجل درجات لشعبة واحدة */
 export interface Gradebook extends Base {
   section_id: string;
+  /** المادة: null = المادة الأساسية للصف (كل السجلات القديمة صحيحة بلا ترحيل) — انظر subjects.ts */
+  subject?: string | null;
   title: string;
   /** القالب الذي أُنشئ منه (للعرض فقط) */
   template?: string | null;
@@ -172,6 +179,8 @@ export interface Slot extends Base {
   /** رقم الحصة (يبدأ من ٠) */
   period: number;
   section_id?: string | null;
+  /** المادة: null = المادة الأساسية للصف (كل السجلات القديمة صحيحة بلا ترحيل) — انظر subjects.ts */
+  subject?: string | null;
   /** عنوان حر عند عدم ربطها بشعبة (مثل: إشراف، ريادة) */
   label?: string | null;
   room?: string | null;
@@ -228,6 +237,8 @@ export interface LessonPlan extends Base {
   /** YYYY-MM-DD */
   date: string;
   class_id?: string | null;
+  /** المادة: null = المادة الأساسية للصف (كل السجلات القديمة صحيحة بلا ترحيل) — انظر subjects.ts */
+  subject?: string | null;
   section_ids?: string[];
   title: string;
   objectives?: string | null;
@@ -256,11 +267,89 @@ export interface StudentNote extends Base {
   date: string;
 }
 
+// ------------------------------------------------------------------ النشاطات والمشاركة
+export type ActivityKind = 'activity' | 'homework' | 'project' | 'quiz' | 'oral' | 'report';
+
+export const ACTIVITY_KIND_LABEL: Record<ActivityKind, string> = {
+  activity: 'نشاط',
+  homework: 'واجب',
+  project: 'مشروع',
+  quiz: 'اختبار قصير',
+  oral: 'شفهي',
+  report: 'تقرير',
+};
+
+/** نشاط لشعبة في مادة (واجب، مشروع، اختبار قصير…) له درجة عظمى ودرجة لكل طالب */
+export interface Activity extends Base {
+  section_id: string;
+  /** المادة: null = المادة الأساسية للصف (كل السجلات القديمة صحيحة بلا ترحيل) — انظر subjects.ts */
+  subject?: string | null;
+  title: string;
+  kind: ActivityKind;
+  max: number;
+  /** YYYY-MM-DD */
+  date: string;
+  /** موعد التسليم YYYY-MM-DD (واجب أو مشروع) */
+  due?: string | null;
+  note?: string | null;
+  /** يدخل في المجموع وفي النقل إلى سجل الدرجات */
+  counted: boolean;
+  /** النشاط نفسه أُنشئ لعدة شعب معاً */
+  batch_id?: string | null;
+  /** آخر نقل إلى سجل الدرجات (للعرض فقط) */
+  posted?: { book_id: string; column_id: string; at: string } | null;
+}
+
+/** غائب = ٠، لم يسلّم = ٠، معفى = لا يُحسب */
+export type ActivityMarkKind = 'absent' | 'exempt' | 'missing';
+
+export const ACTIVITY_MARK_LABEL: Record<ActivityMarkKind, string> = {
+  absent: 'غائب',
+  exempt: 'معفى',
+  missing: 'لم يسلّم',
+};
+
+/** درجة طالب في نشاط — المعرّف = activity|student */
+export interface ActivityMark extends Base {
+  activity_id: string;
+  student_id: string;
+  value: number | null;
+  mark?: ActivityMarkKind | null;
+  note?: string | null;
+}
+
+export type PointReason = 'answer' | 'board' | 'homework' | 'help' | 'behavior' | 'missed' | 'other';
+
+export const POINT_REASON_LABEL: Record<PointReason, string> = {
+  answer: 'أجاب',
+  board: 'على السبورة',
+  homework: 'واجب',
+  help: 'ساعد زميله',
+  behavior: 'سلوك',
+  missed: 'لم يُجب',
+  other: 'أخرى',
+};
+
+/** نقطة مشاركة واحدة: صف لكل حدث (لا عدّاد) كي لا يضيع شيء عند التسجيل من جهازين */
+export interface PointEvent extends Base {
+  student_id: string;
+  section_id: string;
+  /** المادة: null = المادة الأساسية للصف (كل السجلات القديمة صحيحة بلا ترحيل) — انظر subjects.ts */
+  subject?: string | null;
+  /** YYYY-MM-DD */
+  date: string;
+  value: number;
+  reason: PointReason;
+  note?: string | null;
+}
+
 /** ملف المدرس */
 export interface TeacherProfile {
   name: string;
   school: string;
   subject: string;
+  /** مواد أخرى يدرّسها المدرس (غير subject) */
+  subjects?: string[];
   governorate: string;
   gender: 'm' | 'f';
   phone?: string;
@@ -283,6 +372,9 @@ export const SYNC_TABLES = [
   'student_notes',
   'exams',
   'bank_items',
+  'activities',
+  'activity_marks',
+  'points',
 ] as const;
 
 export type TableName = (typeof SYNC_TABLES)[number];
@@ -300,6 +392,9 @@ export interface TableRow {
   student_notes: StudentNote;
   exams: ExamRow;
   bank_items: BankItem;
+  activities: Activity;
+  activity_marks: ActivityMark;
+  points: PointEvent;
 }
 
 /** ورقة امتحان (أداة إنشاء الأسئلة) — المحتوى كاملاً في doc */

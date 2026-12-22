@@ -21,6 +21,9 @@ export const countPeriods = (n: number) => countOf(n, 'حصة', 'حصتان', '�
 export const countGrades = (n: number) => countOf(n, 'درجة', 'درجتان', 'درجات', 'درجة', 'درجة واحدة');
 export const countBooks = (n: number) => countOf(n, 'سجل', 'سجلّان', 'سجلات', 'سجلاً');
 
+export const countActivities = (n: number) => countOf(n, 'نشاط', 'نشاطان', 'نشاطات', 'نشاطاً');
+export const countPoints = (n: number) => countOf(n, 'نقطة', 'نقطتان', 'نقاط', 'نقطة', 'نقطة واحدة');
+
 /**
  * يفكّ قائمة أسماء ملصوقة من واتساب أو Excel أو ورقة:
  *  - سطر لكل اسم، ويُحذف الترقيم في البداية («١- أحمد»، «1. علي»، «(٣) حسن»).

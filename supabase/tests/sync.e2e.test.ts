@@ -40,6 +40,7 @@ run('sync against real Supabase', () => {
     const sec = { id: uuid(), class_id: cls.id, name: 'أ', sort: 0, ...base };
     const st = { id: uuid(), section_id: sec.id, name: 'أحمد علي', sort: 0, ...base };
     const book = { id: uuid(), section_id: sec.id, title: 'سجل', template: 'saey', columns: tpl.columns, result: tpl.result, ...base };
+    const actId = uuid();
     const rows: Record<string, object[]> = {
       classes: [cls],
       sections: [sec, { id: uuid(), class_id: cls.id, name: 'ب', room: 'القاعة ٣', sort: 1, ...base }],
@@ -62,6 +63,9 @@ run('sync against real Supabase', () => {
         { id: uuid(), kind: 'mcq', body: { ...newItem('mcq'), stem: 'He ___ a doctor.', options: ['is', 'are'], answer: 0 }, grade: 'int2', tags: ['grammar'], used_in: [{ exam_id: examId, title: 'x', date: '2026-11-30' }], ...base },
         { id: uuid(), kind: 'blank', body: { ...newItem('blank'), text: 'She ___ tea.', answers: ['likes'] }, ...base },
       ],
+      activities: [{ id: actId, section_id: sec.id, subject: 'الفيزياء', title: 'واجب', kind: 'homework', max: 10, date: '2026-12-01', due: '2026-12-05', counted: true, posted: { book_id: book.id, column_id: 'c', at: t }, ...base }],
+      activity_marks: [{ id: `${actId}|${st.id}`, activity_id: actId, student_id: st.id, value: 7.5, mark: null, ...base }],
+      points: [{ id: uuid(), student_id: st.id, section_id: sec.id, date: '2026-12-01', value: 1, reason: 'answer', ...base }],
     };
     for (const table of SYNC_TABLES) {
       const { error } = await a.c.from(table).upsert(rows[table].map((r) => toServerRow(r, a.id, table as (typeof SYNC_TABLES)[number])), { onConflict: 'id', defaultToNull: false });
@@ -88,6 +92,20 @@ run('sync against real Supabase', () => {
     expect(gb!.archived).toBe(false);
     expect(gb!.columns).toHaveLength(tpl.columns.length);
 
+    // المواد: تُحفظ، وتُمسح بـ null، ولا يمسحها تعديل من تطبيق أقدم لا يعرفها
+    const at = (n: number) => new Date(Date.now() + n).toISOString();
+    const put = async (row: object, legacy = false) => {
+      const { error } = await a.c.from('gradebooks').upsert(toServerRow(row, a.id, 'gradebooks', { legacy }), { onConflict: 'id', defaultToNull: false });
+      expect(error).toBeNull();
+      return (await a.c.from('gradebooks').select('subject').eq('id', book.id).single()).data!.subject;
+    };
+    expect(await put({ ...book, subject: 'الفيزياء', updated_at: at(100) })).toBe('الفيزياء');
+    expect(await put({ ...book, title: 'من تطبيق قديم', updated_at: at(200) }, true)).toBe('الفيزياء');
+    expect(await put({ ...book, subject: null, updated_at: at(300) })).toBeNull();
+    const { error: cErr } = await a.c.from('classes').upsert(toServerRow({ ...cls, more_subjects: ['الفيزياء'], updated_at: at(100) }, a.id, 'classes'), { onConflict: 'id', defaultToNull: false });
+    expect(cErr).toBeNull();
+    expect((await a.c.from('classes').select('more_subjects').eq('id', cls.id).single()).data!.more_subjects).toEqual(['الفيزياء']);
+
     // آخر تعديل + حذف ناعم
     const later = new Date(Date.now() + 1000).toISOString();
     const { error: uErr } = await a.c.from('students').upsert(toServerRow({ ...st, name: 'أحمد علي حسين', updated_at: later, deleted: true }, a.id), { onConflict: 'id', defaultToNull: false });
@@ -111,6 +129,7 @@ run('sync against real Supabase', () => {
     expect(noExams).toHaveLength(0);
     const { data: noBank } = await a.c.from('bank_items').select('id');
     expect(noBank).toHaveLength(0);
+    for (const x of ['activities', 'activity_marks', 'points']) expect((await a.c.from(x).select('id')).data).toHaveLength(0);
   }, 60000);
 });
 
