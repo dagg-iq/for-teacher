@@ -41,7 +41,7 @@ function Signed({ email }: { email: string | null }) {
     ? `لديك ${sync.pending} تغيير لم يُرفع بعد. سنحاول رفعه الآن؛ وإن لم يُرفع يبقى محفوظاً ويُرفع حين تدخل بهذا الحساب مرة أخرى. هل تبقى بياناتك على هذا الهاتف؟`
     : 'هل تبقى بياناتك على هذا الهاتف؟', [
     { text: 'إلغاء', style: 'cancel' },
-    { text: 'خروج ومسح الهاتف', style: 'destructive', onPress: async () => { await signOut(true); toast('سُجّل الخروج'); router.replace('/welcome'); } },
+    { text: 'خروج ومسح الهاتف', style: 'destructive', onPress: async () => { try { await signOut(true); toast('سُجّل الخروج'); router.replace('/welcome'); } catch (e) { Alert.alert('لم يُسجَّل الخروج', e instanceof Error ? e.message : ''); } } },
     { text: 'خروج مع إبقائها', onPress: async () => { await signOut(false); toast('سُجّل الخروج'); } },
   ]);
   return (

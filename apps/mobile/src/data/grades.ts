@@ -1,6 +1,6 @@
-import { buildYearSet, defaultBoost, gradeId, schoolYear, SECOND_ROUND, secondRoundBook, subjectKey, uuid, type Gradebook, type GradeMark, type YearPlan } from '@nahj/shared';
+import { buildYearSet, defaultBoost, gradeId, retuneSecondRound, sameSubject, cloneColumns, schoolYear, SECOND_ROUND, secondRoundBook, subjectKey, uuid, type Gradebook, type GradeMark, type YearPlan } from '@nahj/shared';
 import { get, getSettings, insert, insertMany, updateMany, upsert, where } from './db';
-import { sectionClass } from './queries';
+import { sectionClass, subjectOf } from './queries';
 
 /** يكتب درجة طالب في عمود (value = null يمسحها) */
 export function setGrade(bookId: string, studentId: string, columnId: string, value: number | null, mark: GradeMark | null = null) {
@@ -63,7 +63,7 @@ export function applyGradeRules(books: Gradebook[], rules: { pass: number; below
     id: b.id,
     patch: {
       result: { ...b.result, pass: rules.pass },
-      columns: b.columns.map((c) => {
+      columns: (b.template === SECOND_ROUND ? retuneSecondRound(b.columns, rules.pass) : b.columns).map((c) => {
         // التنبيه في السعي والأعمدة التي كان فيها تنبيه (لا نضيفه لأعمدة الإدخال)
         const eligible = c.kind === 'formula' && (!!c.boost || (b.group_id && b.role !== 'month' && b.role !== 'mid' && c.id === b.result.column_id));
         if (!eligible) return c;
@@ -76,4 +76,26 @@ export function applyGradeRules(books: Gradebook[], rules: { pass: number; below
 /** يرفع (أو يعيد) درجات حرجة: تعديل يدوي على عمود محسوب، أو حذفه للعودة إلى الحساب */
 export function setOverride(bookId: string, studentId: string, columnId: string, value: number | null) {
   return setGrade(bookId, studentId, columnId, value, null);
+}
+
+/**
+ * ينسخ تصميم سجل (بلا درجات) إلى شعبة أخرى. عمود «من سجل آخر» يُربط بنظيره في الشعبة الجديدة
+ * (نفس المادة والعام والعنوان)، وإن لم يوجد نظير يصبح حقل إدخال (لا عموداً فارغاً دائماً).
+ */
+export function copyBook(b: Gradebook, sectionId: string): { id: string; unlinked: number } {
+  const { columns, result } = cloneColumns(b.columns, b.result);
+  const there = where('gradebooks', (x) => x.section_id === sectionId && !x.archived && sameSubject(subjectOf(x), subjectOf(b)));
+  let unlinked = 0;
+  const cols = columns.map((c) => {
+    if (c.kind !== 'link' || !c.source) return c;
+    const src = get('gradebooks', c.source.book_id);
+    const scol = src?.columns.find((x) => x.id === c.source!.column_id);
+    const tb = src && there.find((x) => x.title === src.title && (x.year ?? '') === (src.year ?? '') && (x.role ?? 'custom') === (src.role ?? 'custom'));
+    const tcol = scol && tb?.columns.find((x) => x.name === scol.name && x.kind === scol.kind);
+    if (tb && tcol) return { ...c, source: { book_id: tb.id, column_id: tcol.id } };
+    unlinked++;
+    return { ...c, kind: 'input' as const, source: null };
+  });
+  const row = insert('gradebooks', { section_id: sectionId, subject: subjectKey(sectionClass(sectionId), subjectOf(b)), title: b.title, template: b.template, columns: cols, result, year: b.year });
+  return { id: row.id, unlinked };
 }

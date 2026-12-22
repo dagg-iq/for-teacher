@@ -3,7 +3,7 @@
  * سجل الدرجات، تقرير الشعبة، قائمة الأسماء، تقرير الطالب، سجل الحضور، جدول الحصص، التحضير اليومي.
  */
 import {
-  arDigits, ATTENDANCE_LABEL, columnStats, DAY_NAMES, formatClock, formatDate, formatDayDate, formatPercent, formatScore, isoDay,
+  arDigits, ATTENDANCE_LABEL, columnStats, statValues, DAY_NAMES, formatClock, formatDate, formatDayDate, formatPercent, formatScore, isoDay,
   MARK_LABEL, NOTE_KIND_LABEL, parseIsoDay, periodName, WEEK_ORDER, type AttendanceStatus, type Gradebook, type SheetRow,
 } from '@nahj/shared';
 import { all, get, getSettings, getTimetable } from '@/data/db';
@@ -89,7 +89,7 @@ export function bookDoc(bookId: string, ex: Extras): PrintDoc {
     ...(withResult ? [td(r.verdict ? (r.verdict.pass ? 'ناجح' : 'راسب') : '', r.verdict && !r.verdict.pass ? 'fail' : '')] : []),
     ...(withRank ? [td(r.rank ? arDigits(r.rank) : '')] : []),
   ]);
-  const st = dec ? columnStats(rows.map((r) => r.values[dec.id]), dec.max, { pass: book.result.pass }) : null;
+  const st = dec ? columnStats(statValues(rows, dec.id, dec.id), dec.max, { pass: book.result.pass }) : null;
   const failing = dec ? rows.filter((r) => r.verdict && !r.verdict.pass) : [];
   const top = dec ? rows.filter((r) => r.rank != null).sort((a, b) => a.rank! - b.rank!).slice(0, Number(ex.topN) || 10) : [];
   const blocks: PrintBlock[] = [
@@ -138,7 +138,11 @@ export function reportDoc(sectionId: string, ex: Extras): PrintDoc {
   const matrix = `${matrixHead}${rep.matrix.map((m, i) => `<tr>${td(arDigits(i + 1))}${td(esc(m.student.name), 'name')}${idx.map((j) => td(num(m.values[j]), m.fails[j] ? 'fail' : '')).join('')}${ex.absences !== false ? td(m.absent ? arDigits(m.absent) : '') : ''}</tr>`).join('')}</tbody></table>`;
   // البطاقة الرئيسية: آخر مرحلة محسوبة فيها درجات
   const RANK = { final: 5, annual: 4, term: 3, mid: 2, month: 1, custom: 0 } as const;
-  const head = rep.stages.filter((s) => s.stats?.count).sort((a, b) => (RANK[a.book.role ?? 'custom'] - RANK[b.book.role ?? 'custom']) || ((a.book.ord ?? 0) - (b.book.ord ?? 0))).at(-1);
+  // (كالشاشة: لا تُعرض مرحلة لم يُدخل فيها إلا قلة، ما دامت هناك مرحلة مكتملة)
+  const minFilled = getSettings().prefs.rateMinFilled ?? 50;
+  const counted = rep.stages.filter((s) => s.stats?.count);
+  const enough = counted.filter((s) => (s.stats!.count / Math.max(1, s.stats!.total)) * 100 + 1e-9 >= minFilled);
+  const head = (enough.length ? enough : counted).sort((a, b) => (RANK[a.book.role ?? 'custom'] - RANK[b.book.role ?? 'custom']) || ((a.book.ord ?? 0) - (b.book.ord ?? 0))).at(-1);
   const failStages = rep.stages.filter((s) => s.failing.length && (!skipMonths || s.book.role !== 'month'));
   const critical = rep.stages.filter((s) => s.critical);
   const blocks: PrintBlock[] = [
@@ -282,7 +286,7 @@ export function attendanceDoc(sectionId: string, ex: Extras): PrintDoc {
     const ex2 = students.filter((s) => map.get(`${s.id}|${d}`) === 'excused').map((s) => esc(s.name));
     return [td(esc(formatDayDate(parseIsoDay(d))), 'txt'), td(ab.join('، ') || '—', 'txt'), td(lt.join('، ') || '—', 'txt'), td(ex2.join('، ') || '—', 'txt')];
   });
-  const totals = students.map((s) => ({ s, a: rows.filter((r) => r.student_id === s.id && r.status === 'absent').length, l: rows.filter((r) => r.student_id === s.id && r.status === 'late').length }))
+  const totals = students.map((s) => ({ s, a: rows.filter((r) => r.student_id === s.id && (r.status === 'absent' || (r.status === 'excused' && getSettings().prefs.excusedCounts))).length, l: rows.filter((r) => r.student_id === s.id && r.status === 'late').length }))
     .filter((x) => x.a || x.l).sort((a, b) => b.a - a.a || b.l - a.l);
   const rangeLabel = range === 'month' ? 'الشهر الحالي' : range === 'week' ? 'آخر ٧ أيام' : 'كل الأيام';
   return {

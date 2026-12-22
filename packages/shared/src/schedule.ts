@@ -164,7 +164,7 @@ export function inMinutes(min: number): string {
   if (min < 60) return `بعد ${minutesLabel(min)}`;
   const h = Math.floor(min / 60);
   const m = min % 60;
-  const hs = h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : `${arDigits(h)} ساعات`;
+  const hs = h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : `${arDigits(h)} ${h <= 10 ? 'ساعات' : 'ساعة'}`;
   return m ? `بعد ${hs} و${minutesLabel(m)}` : `بعد ${hs}`;
 }
 

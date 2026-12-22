@@ -3,7 +3,7 @@
  * الطباعة وملفات PDF في استوديو الطباعة: lib/print و app/print.tsx.
  */
 import {
-  arDigits, ATTENDANCE_LABEL, columnStats, formatNumericDate, MARK_LABEL, parseIsoDay, schoolYear, STAGE_LABEL, type Gradebook,
+  arDigits, ATTENDANCE_LABEL, columnStats, formatNumericDate, isHeaderText, MARK_LABEL, statValues, parseIsoDay, schoolYear, STAGE_LABEL, type Gradebook,
 } from '@nahj/shared';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -20,7 +20,9 @@ function safeName(name: string) {
 
 /** يحفظ الملف ويفتح نافذة المشاركة (واتساب، تيليجرام، Drive…) */
 export async function saveAndShare(fileName: string, data: Uint8Array, mimeType: string) {
-  const name = safeName(fileName);
+  // الامتداد يبقى مهما طال الاسم
+  const ext = /\.[a-z0-9]{2,5}$/i.exec(fileName)?.[0] ?? '';
+  const name = safeName(ext ? fileName.slice(0, -ext.length) : fileName) + ext;
   if (Platform.OS === 'web') {
     const blob = new Blob([data as BlobPart], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -45,11 +47,20 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 function workbook(sheets: { name: string; rows: (string | number | null)[][]; widths?: number[]; merges?: XLSX.Range[] }[]) {
   const wb = XLSX.utils.book_new();
+  const used = new Set<string>();
+  // اسم الورقة: ٣١ حرفاً بلا [ ] ولا يتكرر
+  const sheetName = (n: string) => {
+    const base = safeName(n.replace(/[[\]']/g, ' ')).slice(0, 31);
+    let x = base;
+    for (let i = 2; used.has(x.toLowerCase()); i++) x = `${base.slice(0, 27)} (${i})`;
+    used.add(x.toLowerCase());
+    return x;
+  };
   for (const s of sheets) {
     const ws = XLSX.utils.aoa_to_sheet(s.rows);
     if (s.widths) ws['!cols'] = s.widths.map((w) => ({ wch: w }));
     if (s.merges) ws['!merges'] = s.merges;
-    XLSX.utils.book_append_sheet(wb, ws, safeName(s.name).slice(0, 31));
+    XLSX.utils.book_append_sheet(wb, ws, sheetName(s.name));
   }
   wb.Workbook = { Views: [{ RTL: true }] };
   const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
@@ -108,7 +119,7 @@ export async function exportBookXlsx(bookId: string) {
     ]),
   ];
   if (decider) {
-    const st = columnStats(rows.map((r) => r.values[decider.id]), decider.max, { pass: book.result.pass });
+    const st = columnStats(statValues(rows, decider.id, decider.id), decider.max, { pass: book.result.pass });
     aoa.push([], ['الإحصاء', `${decider.name}`]);
     aoa.push(['عدد الطلاب', st.total], ['أُدخلت درجاتهم', st.count], ['الناجحون', st.passCount], ['الراسبون', st.failCount],
       ['نسبة النجاح %', st.passRate ?? ''], ['المعدل', st.avg ?? ''], ['الأعلى', st.max ?? ''], ['الأدنى', st.min ?? '']);
@@ -147,6 +158,16 @@ export async function exportAttendanceXlsx(sectionId: string) {
 }
 
 // ------------------------------------------------------------------ الاستيراد
+/** ملف نصي (CSV) بلا علامة ترميز يُقرأ UTF-8 أولاً (وإلا ظهرت العربية رموزاً)، ثم كما تختار المكتبة */
+function readBook(bytes: Uint8Array): XLSX.WorkBook {
+  // ملفات Excel تبدأ بـ PK (xlsx) أو D0CF (xls)
+  const binary = (bytes[0] === 0x50 && bytes[1] === 0x4b) || (bytes[0] === 0xd0 && bytes[1] === 0xcf);
+  if (!binary) {
+    try { return XLSX.read(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''), { type: 'string' }); } catch { /* ترميز آخر (Windows-1256…) */ }
+  }
+  return XLSX.read(bytes, { type: 'array' });
+}
+
 /** يختار ملف Excel/CSV ويُرجع صفوف أول ورقة */
 export async function pickSheetRows(): Promise<(string | number | null)[][] | null> {
   const res = await DocumentPicker.getDocumentAsync({
@@ -156,7 +177,7 @@ export async function pickSheetRows(): Promise<(string | number | null)[][] | nu
   if (res.canceled || !res.assets?.length) return null;
   const a = res.assets[0];
   const bytes = Platform.OS === 'web' && a.file ? new Uint8Array(await a.file.arrayBuffer()) : await new File(a.uri).bytes();
-  const wb = XLSX.read(bytes, { type: 'array' });
+  const wb = readBook(bytes);
   return XLSX.utils.sheet_to_json<(string | number | null)[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, blankrows: false, defval: null });
 }
 
@@ -171,7 +192,7 @@ export async function pickNamesFromFile(): Promise<string[] | null> {
   let bytes: Uint8Array;
   if (Platform.OS === 'web' && a.file) bytes = new Uint8Array(await a.file.arrayBuffer());
   else bytes = await new File(a.uri).bytes();
-  const wb = XLSX.read(bytes, { type: 'array' });
+  const wb = readBook(bytes);
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(ws, { header: 1, blankrows: false, defval: null });
   return namesFromRows(rows);
@@ -185,8 +206,7 @@ export function namesFromRows(rows: (string | number | null)[][]): string[] {
   });
   const best = [...score.entries()].sort((a, b) => b[1] - a[1])[0];
   if (!best) return [];
-  const header = /^(الاسم|اسم الطالب|اسم الطالبة|الأسماء|الاسم الثلاثي|الاسم الرباعي)$/;
-  return rows.map((r) => r[best[0]]).filter((v): v is string => typeof v === 'string' && v.trim().length > 1 && v.trim().length <= 100 && !header.test(v.trim())).map((v) => v.trim().replace(/\s+/g, ' '));
+  return rows.map((r) => r[best[0]]).filter((v): v is string => typeof v === 'string' && v.trim().length > 1 && v.trim().length <= 100 && !isHeaderText(v)).map((v) => v.trim().replace(/\s+/g, ' '));
 }
 
 export { ATTENDANCE_LABEL };

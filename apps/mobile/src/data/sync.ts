@@ -12,7 +12,7 @@ import { isOnline, onConnectivity } from '@/lib/online';
 import { isConfigured, supabase } from '@/lib/supabase';
 import { backend } from './backends';
 import { maybeAutoBackup } from './cloud-backup';
-import { getSettings, onBeforeWipe, onLocalChange, syncState } from './db';
+import { flush, getSettings, onBeforeWipe, onLocalChange, syncState } from './db';
 
 export type AccountStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 /** waiting: الحساب لم يُفعّله المدير بعد (أو موقوف) — البيانات تبقى على الجهاز حتى التفعيل */
@@ -30,9 +30,12 @@ export function useSyncStatus(): SyncStatus {
 
 const CURSOR = 'nahj.sync.cursor';
 const LAST = 'nahj.sync.last';
+/** إعدادات الجهاز مبنية على إعدادات هذا الحساب (فتُرفع مباشرة) */
+export const SETTINGS_KNOWN = 'nahj.sync.settings';
 
 
 let running: Promise<void> | null = null;
+let again = false;
 let userId: string | null = null;
 /** يتغير عند الخروج أو تبديل الحساب: أي مزامنة قديمة جارية تتوقف قبل أن تكتب شيئاً */
 let generation = 0;
@@ -48,9 +51,14 @@ onBeforeWipe(async () => {
 export function syncNow(): Promise<void> {
   if (!isConfigured || !userId) return Promise.resolve();
   if (!isOnline()) { set({ state: 'offline', error: undefined }); return Promise.resolve(); }
-  if (running) return running;
-  running = run().finally(() => { running = null; });
-  return running;
+  // طلب أثناء مزامنة جارية: تعديل لم تره الدورة الحالية، فتعقبها دورة ثانية
+  if (running) { again = true; return running; }
+  const uid = userId;
+  const p = (async () => {
+    do { again = false; await run(); } while (again && userId === uid && status.state === 'idle');
+  })().finally(() => { if (running === p) running = null; });
+  running = p;
+  return p;
 }
 
 async function run() {
@@ -75,8 +83,15 @@ async function run() {
     set({ legacy });
     const tables = legacy ? SYNC_TABLES.filter((t) => !NEW_TABLES.includes(t)) : SYNC_TABLES;
     const cursor: Record<string, string> = JSON.parse((await AsyncStorage.getItem(`${CURSOR}.${uid}`)) || '{}');
+    for (const t of syncState.repull()) delete cursor[t];
 
-    // ١) الإعدادات
+    // ١) الإعدادات — أول مزامنة على هذا الجهاز: نقرأ السحابة قبل أن نكتب فوقها
+    const firstTime = !Object.keys(cursor).length && (await AsyncStorage.getItem(`${SETTINGS_KNOWN}.${uid}`)) !== '1';
+    if (firstTime && syncState.settingsDirty()) {
+      const r = await backend.pullSettings(uid);
+      alive();
+      if (r) syncState.mergeFirstSettings(r);
+    }
     if (syncState.settingsDirty()) {
       const s = getSettings();
       await backend.pushSettings(uid, { profile: s.profile, timetable: s.timetable, prefs: s.prefs, updated_at: s.updated_at });
@@ -101,6 +116,8 @@ async function run() {
     const sRow = await backend.pullSettings(uid);
     alive();
     if (sRow) syncState.applyRemoteSettings(sRow as never);
+    if (firstTime) await AsyncStorage.setItem(`${SETTINGS_KNOWN}.${uid}`, '1');
+    alive();
 
     for (const t of tables) {
       let since = cursor[t] ?? '1970-01-01T00:00:00Z';
@@ -117,7 +134,12 @@ async function run() {
       }
     }
     alive();
+    // المؤشر يتقدم فقط بعد أن كُتب ما سُحب على الجهاز، وإلا لن يُسحب مرة أخرى أبداً
+    await flush();
+    alive();
+    for (const t of tables) if (!syncState.persistable(t)) delete cursor[t];
     await AsyncStorage.setItem(`${CURSOR}.${uid}`, JSON.stringify(cursor));
+    syncState.clearRepull();
     const at = new Date().toISOString();
     await AsyncStorage.setItem(LAST, at);
     if (rejected.length) {

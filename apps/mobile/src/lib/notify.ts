@@ -55,9 +55,10 @@ export async function rescheduleAll(force = false) {
   const wantClasses = s.prefs.classReminders && cfg.remind > 0 && !!s.timetable;
   const hash = JSON.stringify([wantClasses, cfg, slots.map((x) => [x.day, x.period, x.section_id, x.label, x.room]), tasks.map((t) => [t.id, t.due, t.remind, t.title])]);
   if (!force && hash === lastHash) return;
-  lastHash = hash;
   const ok = await ensurePermission(false);
   if (!ok) return;
+  // بعد الإذن فقط: من سمح بالإشعارات لاحقاً من إعدادات الهاتف تُجدول تذكيراته
+  lastHash = hash;
   await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
 
   if (wantClasses) {

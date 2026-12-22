@@ -21,6 +21,7 @@ import { pickEngine, speechAvailable, useRecognizer } from '@/lib/speech';
 import { IS_DESKTOP } from '@/lib/config';
 import { listMics, WHISPER_MODELS } from '@/lib/whisper';
 import { fonts, useTheme } from '@/lib/theme';
+import { toast } from '@/lib/toast';
 
 type Mode = 'names' | 'ordered';
 
@@ -346,10 +347,12 @@ function Session({ bookId, sectionId, column, mode, onSetup }: { bookId: string;
       case 'skip': settle(); chosen.current = null; setCurrent((i) => nextEmpty(i)); return;
       case 'previous': settle(); chosen.current = null; setCurrent((i) => Math.max(0, i - 1)); return;
       case 'absent':
-      case 'exempt': {
-        const mk = cmd.type === 'absent' ? 'absent' : 'exempt';
-        if (cur && (mode === 'ordered' || chosen.current === cur.id)) propose(cur, null, mk);
-        else warn({ tone: 'warn', text: mk === 'absent' ? 'قل اسم الطالب الغائب.' : 'قل اسم الطالب المعفى.' });
+      case 'exempt':
+      case 'cheat': {
+        const mk = cmd.type;
+        // الغش صفر في السجل (كما في الإدخال اليدوي)
+        if (cur && (mode === 'ordered' || chosen.current === cur.id)) propose(cur, mk === 'cheat' ? 0 : null, mk);
+        else warn({ tone: 'warn', text: mk === 'absent' ? 'قل اسم الطالب الغائب.' : mk === 'exempt' ? 'قل اسم الطالب المعفى.' : 'قل اسم الطالب مع كلمة «غش».' });
         return;
       }
       case 'value':
@@ -358,7 +361,7 @@ function Session({ bookId, sectionId, column, mode, onSetup }: { bookId: string;
         return;
       case 'grade':
       case 'mark': {
-        const value = cmd.type === 'grade' ? cmd.value : null;
+        const value = cmd.type === 'grade' ? cmd.value : cmd.mark === 'cheat' ? 0 : null;
         const mark = cmd.type === 'mark' ? cmd.mark : null;
         // اسم قريب لا مطابق (حسن/حسين): يُعرض وينتظر «نعم» بدل أن يُكتب تلقائياً بعد المؤقت
         if (isConfident(cmd.candidates)) { propose(cmd.candidates[0].student, value, mark, cmd.candidates[0].score < 0.86); return; }
@@ -392,7 +395,16 @@ function Session({ bookId, sectionId, column, mode, onSetup }: { bookId: string;
     else { chosen.current = s.id; setCurrent(students.findIndex((x) => x.id === s.id)); setNotice({ tone: 'info', text: `${s.name} — قل الدرجة.` }); }
   }
 
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // الخروج من الشاشة ودرجة معلّقة: تُكتب إن كان المؤقت سيثبّتها، وإلا يُخبَر المدرس أنها لم تُكتب
+  const onLeave = useRef<() => void>(() => {});
+  onLeave.current = () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (!pending) return;
+    const name = pending.student.name.split(' ')[0];
+    if (timer.current) { setGrade(bookId, pending.student.id, column.id, pending.value, pending.mark); toast(`كُتبت درجة ${name}`, { icon: 'check' }); }
+    else toast(`لم تُكتب درجة ${name}: خرجت قبل تأكيدها`, { tone: 'bad', icon: 'info' });
+  };
+  useEffect(() => () => onLeave.current(), []);
   // تمرير القائمة إلى الطالب الحالي
   useEffect(() => {
     if (current >= 0) scroller.current?.scrollTo({ y: Math.max(0, current * 52 - 120), animated: true });

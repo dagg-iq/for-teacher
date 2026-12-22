@@ -380,7 +380,11 @@ function viewTeachers() {
 function csv() {
   const rows = [['البريد', 'الاسم', 'الحالة', 'المدرسة', 'المادة', 'الصفوف', 'الشعب', 'الطلاب', 'سجلات الدرجات', 'الدرجات', 'الحضور', 'آخر مزامنة', 'آخر دخول', 'التسجيل', 'ملاحظة']];
   for (const t of filtered()) rows.push([t.email, t.name, STATUS[t.status], t.school, t.subject, t.stats.classes, t.stats.sections, t.stats.students, t.stats.gradebooks, t.stats.grades, t.stats.attendance, fmtDateTime(t.stats.last_sync), fmtDateTime(t.last_sign_in_at), fmtDateTime(t.created_at), t.note || '']);
-  const text = '﻿' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const text = '﻿' + rows.map((r) => r.map((v) => {
+    // اسم يبدأ بـ = + - @ يصير معادلة في Excel: يُكتب نصاً
+    const s = typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v ?? '');
+    return `"${s.replace(/"/g, '""')}"`;
+  }).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   a.download = `مدرسو-نهج-${fmtDate(new Date().toISOString()).replace(/\//g, '-')}.csv`;

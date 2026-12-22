@@ -1,4 +1,4 @@
-import { arDigits, columnStats, formatScore , formatPercent, countStudents} from '@nahj/shared';
+import { arDigits, columnStats, statValues, formatScore , formatPercent, countStudents} from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -17,7 +17,8 @@ export default function Stats() {
   const [colId, setColId] = useState<string | null>(null);
   if (!book) return <Screen><Header /><Empty title="السجل غير موجود" /></Screen>;
   const col = book.columns.find((x) => x.id === colId) ?? statsColumn(book, rows) ?? book.columns[0];
-  const st = columnStats(rows.map((r) => r.values[col.id]), col.max, book.result);
+  if (!col) return <Screen><Header title="الإحصاء" /><Empty icon="pie" title="لا أعمدة في السجل" body="أضف عموداً من «الحقول» ليظهر الإحصاء." /></Screen>;
+  const st = columnStats(statValues(rows, col.id, book.result.column_id), col.max, book.result);
   const ranked = rows.filter((r) => r.values[col.id] != null).sort((a, b) => b.values[col.id]! - a.values[col.id]!);
   const top = ranked.slice(0, 5);
   const bottom = ranked.slice(-5).reverse().filter((r) => !top.includes(r));

@@ -1,6 +1,6 @@
 /** استعلامات جاهزة فوق قاعدة البيانات المحلية */
 import {
-  buildSheet, columnStats, compareArabic, gradeId, isoDay, normSubject, sameSubject, sectionSubjects, subjectName,
+  buildSheet, columnStats, statValues, compareArabic, gradeId, isoDay, normSubject, sameSubject, sectionSubjects, subjectName,
   type Attendance, type Gradebook, type GradeColumn, type SchoolClass, type Section, type SheetRow, type Student,
 } from '@nahj/shared';
 import { all, get, getSettings, onAnyChange, setPrefs, where } from './db';
@@ -230,7 +230,7 @@ export function bookStats(book: Gradebook, columnId?: string) {
   const rows = sheetOf(book);
   const col = (columnId ? book.columns.find((c) => c.id === columnId) : null) ?? statsColumn(book, rows);
   if (!col) return null;
-  return { column: col, rows, stats: columnStats(rows.map((r) => r.values[col.id]), col.max, { pass: book.result.pass }) };
+  return { column: col, rows, stats: columnStats(statValues(rows, col.id, book.result.column_id), col.max, { pass: book.result.pass }) };
 }
 
 /**
@@ -241,7 +241,7 @@ export function resultStats(book: Gradebook) {
   const dec = deciderOf(book);
   if (!dec) return null;
   const rows = sheetOf(book);
-  const stats = columnStats(rows.map((r) => r.values[dec.id]), dec.max, { pass: book.result.pass });
+  const stats = columnStats(statValues(rows, dec.id, dec.id), dec.max, { pass: book.result.pass });
   const min = getSettings().prefs.rateMinFilled ?? 50;
   const shown = stats.count > 0 && (stats.total === 0 || (stats.count / stats.total) * 100 + 1e-9 >= min);
   return { column: dec, stats, shown };
@@ -394,7 +394,7 @@ export function sectionReport(sectionId: string, subject?: string) {
   const stages = books.map((book) => {
     const rows = sheetOf(book);
     const dec = deciderOf(book);
-    const stats = dec ? columnStats(rows.map((r) => r.values[dec.id]), dec.max, { pass: book.result.pass }) : null;
+    const stats = dec ? columnStats(statValues(rows, dec.id, dec.id), dec.max, { pass: book.result.pass }) : null;
     const failing = dec ? rows.filter((r) => r.verdict && !r.verdict.pass).map((r) => ({ student: r.student, value: r.values[dec.id] })) : [];
     return { book, decider: dec, rows, stats, failing, critical: criticalCount(book, rows) };
   });

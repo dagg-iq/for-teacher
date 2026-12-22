@@ -26,8 +26,9 @@ export interface Verdict {
 
 export function verdictFor(value: number | null | undefined, max: number, rule: Pick<ResultRule, 'pass'>): Verdict | null {
   if (value == null || !Number.isFinite(value) || !max) return null;
+  // الحكم على الدرجة كما تُعرض (منزلة واحدة): لا تظهر «٥٠» وبجانبها «راسب» لأن أصلها ٤٩٫٩٦
   const pct = (value / max) * 100;
-  const pass = pct + 1e-9 >= rule.pass;
+  const pass = (roundHalfUp(value, 1) / max) * 100 + 1e-9 >= rule.pass;
   return { label: pass ? 'ناجح' : 'راسب', tone: pass ? 'good' : 'bad', pass, pct };
 }
 
@@ -256,6 +257,8 @@ export interface SheetRow {
   /** أعمدة معفاة (معفى في الإدخال، أو كل مصادرها معفاة) — تخرج من الحساب بلا أن تُحسب صفراً */
   exempt: Record<string, true>;
   verdict: Verdict | null;
+  /** لم تكتمل: الدرجة تحت النجاح لكن فيها أعمدة لم تُدخل بعد قد ترفعها إلى النجاح (أُدخل الشفهي قبل التحريري) — لا يُحكم برسوبه */
+  pending: boolean;
   /** الترتيب في الشعبة حسب عمود النتيجة (١ = الأول) */
   rank: number | null;
 }
@@ -299,9 +302,12 @@ export function buildSheet(book: Pick<Gradebook, 'id' | 'columns' | 'result'>, s
       // رفع الدرجة الحرجة قرار على قيمة محددة: إن تغيّرت الدرجة المحسوبة (صُحّح شهر مثلاً) وخرجت من النطاق الحرج
       // يسقط الرفع وتظهر الدرجة الصحيحة — لا تبقى ٥٠ مكان ٦٤
       for (const c of book.columns) {
-        if (!(c.id in overrides) || !c.boost) continue;
+        if (!(c.id in overrides) || c.kind !== 'formula') continue;
         const v = raw[c.id];
-        if (v == null || v + 1e-9 < c.boost.from || v >= c.boost.to - 1e-9) delete overrides[c.id];
+        // أُلغي تنبيه العمود بعد الرفع: النطاق من الدرجة المرفوعة نفسها (أقصى رفع ممكن ١٠٪ من العظمى)
+        const to = c.boost?.to ?? overrides[c.id]!;
+        const from = c.boost?.from ?? to - c.max * 0.1;
+        if (v == null || v + 1e-9 < from || v >= to - 1e-9) delete overrides[c.id];
       }
       hasOverride = Object.keys(overrides).length > 0;
     }
@@ -315,10 +321,21 @@ export function buildSheet(book: Pick<Gradebook, 'id' | 'columns' | 'result'>, s
       const v = values[c.id];
       if (v != null && v + 1e-9 >= c.boost.from && v < c.boost.to - 1e-9) critical[c.id] = true;
     }
-    const verdict = decider ? verdictFor(values[decider.id], decider.max, book.result) : null;
+    let verdict = decider ? verdictFor(values[decider.id], decider.max, book.result) : null;
+    let pending = false;
+    if (decider && decider.kind === 'formula' && verdict && !verdict.pass) {
+      const empty = book.columns.filter((c) => c.kind === 'input' && inputs[c.id] == null && !ex.has(c.id));
+      if (empty.length) {
+        const fill = (f: (c: GradeColumn) => number) => evaluateRow(book.columns, { ...inputs, ...Object.fromEntries(empty.map((c) => [c.id, f(c)])) }, undefined, new Set(ex))[decider.id];
+        // مجموع (الناقص كأنه صفر) قد يصل النجاح إذا أُكمل — أما المعدل الجاري فحكمه كما هو
+        const zero = fill(() => 0);
+        const best = fill((c) => c.max);
+        if (zero != null && Math.abs(zero - values[decider.id]!) < 1e-9 && verdictFor(best, decider.max, book.result)?.pass) { pending = true; verdict = null; }
+      }
+    }
     const exempt: Record<string, true> = {};
     for (const k of ex) exempt[k] = true;
-    return { student: s, values, raw, marks, overridden, critical, exempt, verdict, rank: null };
+    return { student: s, values, raw, marks, overridden, critical, exempt, verdict, pending, rank: null };
   });
   if (decider) {
     const ranked = rows.filter((r) => r.values[decider.id] != null).sort((a, b) => (b.values[decider.id]! - a.values[decider.id]!));
@@ -340,6 +357,22 @@ export function bookDeps(book: Pick<Gradebook, 'columns'>): string[] {
 }
 
 // ------------------------------------------------------------------ الإحصاء
+/** قيم عمود للإحصاء: الدرجة غير المكتملة في عمود النتيجة لا تدخل (وإلا عُدّ صاحبها راسباً) */
+export function statValues(rows: SheetRow[], columnId: string, deciderId: string | null | undefined): (number | null)[] {
+  return rows.map((r) => (r.pending && columnId === deciderId ? null : r.values[columnId] ?? null));
+}
+
+/** يحدّث حد النجاح المكتوب داخل معادلة «الدور الثاني» */
+export function retuneSecondRound(columns: GradeColumn[], pass: number): GradeColumn[] {
+  return columns.map((c) => {
+    if (c.kind !== 'formula' || !c.formula) return c;
+    return { ...c, formula: c.formula.replace(/^(\s*اذا\(\{([^}]+)\} >= )[\d.]+/, (m, head: string, id: string) => {
+      const base = columns.find((x) => x.id === id.trim());
+      return base ? `${head}${roundHalfUp((base.max * pass) / 100, 4)}` : m;
+    }) };
+  });
+}
+
 export interface ColumnStats {
   count: number;
   total: number;

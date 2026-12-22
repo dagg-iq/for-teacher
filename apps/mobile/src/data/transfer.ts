@@ -13,14 +13,28 @@ import { attendanceId, nextSeq, sectionClass, sectionLabel, subjectOf } from './
 
 const norm = (s: string) => s.replace(/[ً-ْـ]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
 
-function matchBook(src: Gradebook, all: Gradebook[]): Gradebook | undefined {
-  // المادة الأساسية قد تختلف بين الصفين، فالمقارنة بالاسم لا بالقيمة المخزّنة
-  const targets = all.filter((t) => sameSubject(subjectOf(t), subjectOf(src)));
-  if (src.role) {
-    const byRole = targets.find((t) => t.role === src.role && (t.ord ?? 0) === (src.ord ?? 0));
-    if (byRole) return byRole;
-  }
-  return targets.find((t) => norm(t.title) === norm(src.title)) ?? (src.template ? targets.filter((t) => t.template === src.template && !t.role).at(0) : undefined);
+/**
+ * يطابق كل سجل بنظير واحد، ولا يُستعمل النظير مرتين (كانت ثلاثة سجلات خاصة تنتهي في سجل واحد وتُمحى درجات اثنين).
+ *  - نفس المادة والعام الدراسي وحالة الأرشفة (لا تُكتب درجات هذه السنة في سجل مؤرشف).
+ *  - سجلات السنة: بدورها وترتيبها. السجلات الخاصة: بالعنوان فقط. ما لا نظير له تبقى درجاته في سجله.
+ */
+export function matchBooks(from: Gradebook[], to: Gradebook[]): Map<string, Gradebook | undefined> {
+  const used = new Set<string>();
+  const out = new Map<string, Gradebook | undefined>(from.map((b) => [b.id, undefined]));
+  const year = (b: Gradebook) => b.year ?? '';
+  const free = (src: Gradebook) => to.filter((t) => !used.has(t.id) && year(t) === year(src) && !!t.archived === !!src.archived && sameSubject(subjectOf(t), subjectOf(src)));
+  const pass = (pick: (src: Gradebook, targets: Gradebook[]) => Gradebook | undefined) => {
+    for (const src of from) {
+      if (out.get(src.id)) continue;
+      const t = pick(src, free(src));
+      if (t) { used.add(t.id); out.set(src.id, t); }
+    }
+  };
+  const isYear = (b: Gradebook) => !!b.role && b.role !== 'custom';
+  pass((s, ts) => ts.find((t) => t.role === s.role && (t.ord ?? 0) === (s.ord ?? 0) && norm(t.title) === norm(s.title)));
+  pass((s, ts) => (isYear(s) ? ts.find((t) => t.role === s.role && (t.ord ?? 0) === (s.ord ?? 0) && (t.template ?? '') === (s.template ?? '')) : undefined));
+  pass((s, ts) => ts.find((t) => norm(t.title) === norm(s.title)));
+  return out;
 }
 
 function matchActivity(src: Activity, all: Activity[]): Activity | undefined {
@@ -46,7 +60,7 @@ function run(studentId: string, toSectionId: string, dry: boolean): TransferResu
   const from = s.section_id;
   const fromBooks = where('gradebooks', (b) => b.section_id === from);
   const toBooks = where('gradebooks', (b) => b.section_id === toSectionId);
-  const bookMap = new Map<string, Gradebook | undefined>(fromBooks.map((b) => [b.id, matchBook(b, toBooks)]));
+  const bookMap = matchBooks(fromBooks, toBooks);
   res.books = [...bookMap.values()].filter(Boolean).length;
 
   // الدرجات

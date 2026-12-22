@@ -261,6 +261,7 @@ function linearTerms(n: Node): Lin | null {
     if (n.b.k === 'num' && n.a.k === 'ref') return { terms: [{ id: n.a.id, w: n.b.v }], strict: false };
     return null;
   }
+  if (n.k === 'bin' && n.op === '/' && n.a.k === 'ref' && n.b.k === 'num' && n.b.v) return { terms: [{ id: n.a.id, w: 1 / n.b.v }], strict: false };
   if (n.k === 'call' && n.fn === 'sum') {
     const terms: Lin['terms'] = [];
     for (const a of n.args) { const l = linearTerms(a); if (!l) return null; terms.push(...l.terms); }
@@ -443,9 +444,11 @@ export function formulaToDisplay(expr: string, columns: GradeColumn[]): string {
 /** [اسم العمود] ← {id} للحفظ */
 export function displayToFormula(text: string, columns: GradeColumn[]): string {
   const ids = new Map(columns.map((c) => [c.name.trim(), c.id]));
+  const names = columns.map((c) => c.name.trim());
   return text.replace(/\[([^\]]+)\]/g, (m, name: string) => {
     const id = ids.get(name.trim());
     if (!id) throw new FormulaError(`لا يوجد عمود باسم «${name.trim()}»`);
+    if (names.filter((n) => n === name.trim()).length > 1) throw new FormulaError(`أكثر من عمود باسم «${name.trim()}» — غيّر اسم أحدهما أولاً`);
     return `{${id}}`;
   });
 }

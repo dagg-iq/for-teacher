@@ -63,23 +63,23 @@ export default function YearSetup() {
       <Header title="سجلات السنة" subtitle="حدّد حقول الامتحان مرة واحدة، والباقي يُبنى وحده" />
 
       <View style={{ gap: 8 }}>
-        <T weight="bold" size={15}>١. حقول امتحان الشهر</T>
+        <T weight="bold" size={15}>{arDigits('1.')} حقول امتحان الشهر</T>
         <T dim size={12}>تُستعمل في الأشهر الأربعة، ويمكنك تعديل أي سجل لاحقاً.</T>
         <ComponentsEditor value={components} onChange={setComponents} />
       </View>
 
       <View style={{ gap: 8 }}>
-        <T weight="bold" size={15}>٢. امتحان نصف السنة</T>
+        <T weight="bold" size={15}>{arDigits('2.')} امتحان نصف السنة</T>
         <Segmented options={[{ key: 'one', label: `درجة واحدة من ${arDigits(total || 100)}` }, { key: 'same', label: 'نفس حقول الشهر' }]} value={midSame} onChange={setMidSame} />
       </View>
 
       <View style={{ gap: 4 }}>
-        <T weight="bold" size={15}>٣. النجاح والدرجات الحرجة</T>
+        <T weight="bold" size={15}>{arDigits('3.')} النجاح والدرجات الحرجة</T>
         <Row style={{ justifyContent: 'space-between', paddingVertical: 6 }}>
-          <T size={14}>حد النجاح (من ١٠٠)</T>
+          <T size={14}>حد النجاح ({arDigits('من 100')})</T>
           <Stepper value={pass} onChange={setPass} min={30} max={80} step={5} />
         </Row>
-        <ToggleRow title="نبّهني بالدرجات القريبة من النجاح" subtitle={`في السعي: إن كانت الدرجة ${arDigits(pass - below)}–${arDigits(pass - 1)} (من ١٠٠) تُعرض عليك لتقرر رفعها إلى ${arDigits(pass)}. لا شيء يتغير بدون موافقتك.`} value={boost} onChange={setBoost} />
+        <ToggleRow title="نبّهني بالدرجات القريبة من النجاح" subtitle={`في السعي: إن كانت الدرجة ${arDigits(pass - below)}–${arDigits(pass - 1)} (من ${arDigits(100)}) تُعرض عليك لتقرر رفعها إلى ${arDigits(pass)}. لا شيء يتغير بدون موافقتك.`} value={boost} onChange={setBoost} />
         {boost ? (
           <Row style={{ justifyContent: 'space-between' }}>
             <T size={14}>عدد الدرجات تحت النجاح</T>
@@ -90,7 +90,7 @@ export default function YearSetup() {
       </View>
 
       <View style={{ gap: 8 }}>
-        <T weight="bold" size={15}>٤. الشعب</T>
+        <T weight="bold" size={15}>{arDigits('4.')} الشعب</T>
         <SectionPicker sections={sections} picked={picked} onToggle={(id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))} onAll={(all) => setPicked(all ? sections.map((x) => x.s.id) : [])} />
         {existing ? <T size={12} color={c.ink2}>تنبيه: {arDigits(existing)} من الشعب المختارة لديها سجلات سنة سابقة — ستُضاف مجموعة جديدة بجانبها.</T> : null}
       </View>

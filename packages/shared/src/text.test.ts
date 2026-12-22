@@ -13,7 +13,8 @@ describe('name lists', () => {
     expect(parseNameList('أحمد، علي، حسن')).toEqual(['أحمد', 'علي', 'حسن']);
   });
   it('excel paste with tabs', () => {
-    expect(parseNameList('1\tأحمد علي\n2\tعلي حسن')).toEqual([]);
+    // كان هذا الاختبار يثبّت الخطأ نفسه (قائمة فارغة): الترقيم في العمود الأول شائع في قوائم المدارس
+    expect(parseNameList('1\tأحمد علي\n2\tعلي حسن')).toEqual(['أحمد علي', 'علي حسن']);
     expect(parseNameList('أحمد علي\t90\nعلي حسن\t80')).toEqual(['أحمد علي', 'علي حسن']);
   });
 });

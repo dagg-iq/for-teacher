@@ -1,5 +1,5 @@
 import {
-  arDigits, countGrades, defaultBoost, displayToFormula, evaluateRow, formatScore, formulaToDisplay, FUNCTION_HELP,
+  arDigits, bookDeps, countGrades, roundHalfUp, defaultBoost, displayToFormula, evaluateRow, formatScore, formulaToDisplay, FUNCTION_HELP,
   quickFormula, uuid, validateFormula, type GradeColumn, type Gradebook } from '@nahj/shared';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -10,6 +10,7 @@ import { PressScale } from '@/components/motion';
 import { Sheet } from '@/components/sheet';
 import { Button, Card, Chip, Empty, Field, Header, IconButton, Row, Screen, Segmented, SectionTitle, T } from '@/components/ui';
 import { get, removeColumn, update, useQuery, where } from '@/data/db';
+import { applyGradeRules } from '@/data/grades';
 import { booksOfSection, linkLabel, sheetOf } from '@/data/queries';
 import { Alert } from '@/lib/dialog';
 import { useTheme } from '@/lib/theme';
@@ -86,7 +87,12 @@ export default function Columns() {
       </Row>
       <T dim size={12}>«حقل إدخال» تكتب فيه الدرجات (تحريري، شفهي…)، و«معادلة» تُحسب من الحقول، و«من سجل آخر» تأخذ درجة محسوبة من سجل ثانٍ للشعبة نفسها (مثل مجموع الشهر الأول).</T>
 
-      <ResultRuleEditor book={book} onChange={(result) => save(book.columns, result)} />
+      <ResultRuleEditor book={book} onChange={(result) => {
+        if (result.pass === book.result.pass) { save(book.columns, result); return; }
+        // حد النجاح تغيّر: نطاق الدرجات الحرجة (ومعادلة الدور الثاني) يتبعه بنفس العدد
+        const b = book.columns.find((x) => x.boost);
+        applyGradeRules([book], { pass: result.pass, below: b?.boost ? ((b.boost.to - b.boost.from) / b.max) * 100 : 0 });
+      }} />
 
       {editing ? (
         <ColumnEditor book={book} col={typeof editing === 'string' ? null : editing} kind={editing === 'new-input' ? 'input' : editing === 'new-formula' ? 'formula' : editing === 'new-link' ? 'link' : (editing as GradeColumn).kind}
@@ -137,7 +143,9 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
   const { c, tone } = useTheme();
   const [colId] = useState(col?.id ?? uuid());
   const [name, setName] = useState(col?.name ?? (kind === 'formula' ? 'المعدل' : ''));
-  const [max, setMax] = useState(col?.max ?? 100);
+  const [max, setMaxOnly] = useState(col?.max ?? 100);
+  // نطاق الدرجات الحرجة يتبع العظمى بالنسبة نفسها
+  const setMax = (m: number) => { setBoostFrom((f) => roundHalfUp((f * m) / Math.max(1, max), 1)); setMaxOnly(m); };
   const [round, setRound] = useState<NonNullable<GradeColumn['round']>>(col?.round ?? (kind === 'formula' ? 'int' : 'none'));
   const [hidden, setHidden] = useState(!!col?.hidden);
   const others = book.columns.filter((x) => x.id !== colId);
@@ -152,7 +160,16 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
   const [src, setSrc] = useState<{ book_id: string; column_id: string } | null>(col?.source ?? null);
   const sourceBooks = useMemo(() => {
     const { sets, loose } = booksOfSection(book.section_id);
-    return [...sets.flatMap((x) => x.books), ...loose].filter((b) => b.id !== book.id);
+    const list = [...sets.flatMap((x) => x.books), ...loose].filter((b) => b.id !== book.id);
+    // سجل يحسب من هذا السجل (مباشرة أو بواسطة غيره) لا يصلح مصدراً له: حلقة تُفرغ الاثنين
+    const usesThis = (b: Gradebook, seen = new Set<string>()): boolean => bookDeps(b).some((d) => {
+      if (d === book.id) return true;
+      if (seen.has(d)) return false;
+      seen.add(d);
+      const next = get('gradebooks', d);
+      return !!next && usesThis(next, seen);
+    });
+    return list.filter((b) => !usesThis(b));
   }, [book.section_id, book.id]);
   const srcBook = sourceBooks.find((b) => b.id === src?.book_id);
 
@@ -166,7 +183,7 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
         case 'min': return picked.length ? quickFormula.min(picked) : '';
         case 'weighted': return picked.length ? quickFormula.weighted(picked.map((p) => ({ id: p, weight: weights[p] ?? 1 }))) : '';
         case 'scale': return picked[0] ? quickFormula.scale(picked[0], scaleFrom, max) : '';
-        case 'free': return free.trim() ? displayToFormula(free, [...others, { id: colId, name, kind: 'formula', max }]) : '';
+        case 'free': return col?.formula && free === safeFree(col.formula, book.columns) ? col.formula : free.trim() ? displayToFormula(free, [...others, { id: colId, name, kind: 'formula', max }]) : '';
       }
     } catch (e) {
       return `!${e instanceof Error ? e.message : ''}`;
@@ -174,6 +191,7 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
     return '';
   }, [kind, op, picked, weights, scaleFrom, max, free, others, colId, name]);
 
+  const dup = name.trim() !== col?.name.trim() && others.some((x) => x.name.trim() === name.trim());
   const error = kind === 'formula'
     ? (!formula ? 'اختر الأعمدة أو اكتب المعادلة' : formula.startsWith('!') ? formula.slice(1) : validateFormula(formula, [...others, { id: colId, name, kind: 'formula', max }], colId))
     : kind === 'link' ? (!src ? 'اختر السجل والعمود' : null) : null;
@@ -219,6 +237,7 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
             ) : null}
           </View>
         ) : null}
+        {dup ? <T size={12} weight="bold" color={tone.bad.ink}>في السجل عمود بهذا الاسم — اختر اسماً مختلفاً كي لا تختلط المعادلات.</T> : null}
         <Field label="اسم العمود" value={name} onChangeText={setName} placeholder={kind === 'formula' ? 'مثال: معدل الفصل' : 'مثال: الشهر الأول'} />
         <Row style={{ justifyContent: 'space-between' }}>
           <T weight="bold" size={14}>الدرجة العظمى</T>
@@ -298,7 +317,7 @@ function ColumnEditor({ book, col, kind, onClose, onSave }: {
           </>
         ) : null}
         <ToggleRow title="إخفاء من الطباعة والتصدير" value={hidden} onChange={setHidden} />
-        <Button title="حفظ العمود" icon="check" disabled={!name.trim() || !!error} onPress={() => onSave({
+        <Button title="حفظ العمود" icon="check" disabled={!name.trim() || dup || !!error} onPress={() => onSave({
           id: colId, name: name.trim(), kind, max, round: kind === 'formula' ? round : 'none', hidden,
           ...(kind === 'formula' ? { formula, boost: boostOn ? { from: boostFrom, to: defaultBoost(max, book.result.pass).to } : null } : {}),
           ...(kind === 'link' ? { source: src } : {}),

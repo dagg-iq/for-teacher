@@ -73,7 +73,7 @@ function TaskEditor({ task, onClose }: { task: Task | null; onClose: () => void 
   const [hasDue, setHasDue] = useState(task ? !!task.due : true);
   const [due, setDue] = useState(() => { if (task?.due) return new Date(task.due); const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); return d; });
   // الافتراضي: تذكير قبل ساعتين (تذكير «قبل يوم» لموعد الغد الساعة ٨ يكون قد فات)
-  const [remind, setRemind] = useState<number | null>(task?.remind ?? 120);
+  const [remind, setRemind] = useState<number | null>(task ? task.remind ?? null : 120);
   const [section, setSection] = useState<string | null>(task?.section_id ?? null);
   const sections = allSections();
   const save = async () => {

@@ -1,15 +1,17 @@
-import { arDigits, detectLayout, formatScore, matchSheet, type Cell, type ImportRow, type SheetLayout } from '@nahj/shared';
+import { arDigits, countGrades, detectLayout, formatScore, gradeId, MARK_LABEL, matchSheet, type Cell, type GradeMark, type ImportRow, type SheetLayout } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { Pill } from '@/components/kit';
 import { Button, Card, Chip, Empty, Header, Row, Screen, SectionTitle, T } from '@/components/ui';
-import { get, useQuery } from '@/data/db';
-import { setGrade } from '@/data/grades';
+import { capture, get, upsertMany, useQuery } from '@/data/db';
+import { getGrade } from '@/data/grades';
 import { studentsOf } from '@/data/queries';
+import { Alert } from '@/lib/dialog';
 import { pickSheetRows } from '@/lib/export';
 import { useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { toastUndo } from '@/lib/undo';
 
 /** استيراد درجات من ملف Excel إلى أعمدة السجل */
 export default function ImportGrades() {
@@ -57,19 +59,33 @@ export default function ImportGrades() {
 
   const ok = matched.filter((m) => m.student);
   const apply = () => {
-    let n = 0;
+    const items: { id: string; data: { gradebook_id: string; student_id: string; column_id: string; value: number | null; mark: GradeMark | null } }[] = [];
     let over = 0;
+    let replaced = 0;
     for (const m of ok) for (const [col, target] of Object.entries(map)) {
       if (!target) continue;
-      const v = m.values[Number(col)];
-      if (v == null) continue;
+      const mark = m.marks[Number(col)] ?? null;
+      const v = mark ? (mark === 'cheat' ? 0 : null) : m.values[Number(col)];
+      if (v == null && !mark) continue;
       const max = inputs.find((x) => x.id === target)?.max ?? 100;
-      if (v < 0 || v > max) { over++; continue; }
-      setGrade(book.id, m.student!.id, target, v, null);
-      n++;
+      if (v != null && (v < 0 || v > max)) { over++; continue; }
+      const cur = getGrade(book.id, m.student!.id, target);
+      if (cur && (cur.value ?? null) === v && (cur.mark ?? null) === mark) continue;
+      if (cur && (cur.value != null || cur.mark)) replaced++;
+      items.push({ id: gradeId(book.id, m.student!.id, target), data: { gradebook_id: book.id, student_id: m.student!.id, column_id: target, value: v, mark } });
     }
-    toast(`استُوردت ${arDigits(n)} درجة${over ? ` (تُركت ${arDigits(over)} خارج الحدود)` : ''}`, { icon: 'check' });
-    router.back();
+    const commit = () => {
+      const snap = capture('grades', items.map((x) => x.id));
+      upsertMany('grades', items);
+      toastUndo(`استُوردت ${countGrades(items.length)}${over ? ` (تُركت ${arDigits(over)} خارج الحدود)` : ''}`, snap);
+      router.back();
+    };
+    if (!items.length) { toast(over ? 'كل الدرجات في الملف خارج الحدود' : 'لا جديد في الملف: الدرجات نفسها مسجلة', { icon: 'info' }); return; }
+    if (!replaced) { commit(); return; }
+    Alert.alert('درجات مسجلة ستتغير', `${countGrades(replaced)} في السجل تختلف عن الملف وستُستبدل بما فيه. يمكنك التراجع بعد الاستيراد مباشرة.`, [
+      { text: 'إلغاء', style: 'cancel' },
+      { text: 'استبدال', style: 'destructive', onPress: commit },
+    ]);
   };
 
   return (
@@ -104,7 +120,7 @@ export default function ImportGrades() {
                   <T size={14} weight="medium" fit>{m.name}</T>
                   {m.student && m.student.name !== m.name ? <T size={11} dim lines={2}>← {m.student.name}</T> : null}
                 </View>
-                <T size={13} dim>{layout.numeric.filter((n) => map[n.col]).map((n) => formatScore(m.values[n.col])).join(' · ')}</T>
+                <T size={13} dim>{layout.numeric.filter((n) => map[n.col]).map((n) => (m.marks[n.col] ? MARK_LABEL[m.marks[n.col]] : formatScore(m.values[n.col]))).join(' · ')}</T>
                 {m.student ? (m.sure ? null : <Pill small label="تحقق" tone="warn" />) : <Pill small label="غير موجود" tone="bad" />}
               </Row>
             ))}

@@ -17,7 +17,8 @@ export function normalizeArabic(input: string): string {
     .replace(/([0-9٠-٩])[,،]([0-9٠-٩])/g, '$1.$2')
     .replace(DIACRITICS, '')
     .replace(/[إأآٱ]/g, 'ا')
-    .replace(/ى/g, 'ي')
+    .replace(/[ىی]/g, 'ي')
+    .replace(/ک/g, 'ك')
     .replace(/ة/g, 'ه')
     .replace(/ؤ/g, 'و')
     .replace(/ئ/g, 'ي')
@@ -152,6 +153,12 @@ export function findNumber(words: string[]): NumberMatch | null {
         if (!last) break;
         total += pending + wv.v;
         pending = 0;
+        end = j;
+        break;
+      }
+      // «ستين وخمسة» = ٦٥ (كما تُقال «خمسة وستين»)
+      if (last === 'ten' && words[j - 1] === 'و' && !pending && wv.kind === 'unit' && wv.v >= 1 && wv.v <= 9 && total % 10 === 0) {
+        total += wv.v;
         end = j;
         break;
       }
@@ -327,11 +334,12 @@ export function matchStudents(spoken: string[] | string, students: Student[]): N
 // ------------------------------------------------------------------ النية
 export type VoiceCommand =
   | { type: 'grade'; value: number; candidates: NameCandidate[]; nameText: string }
-  | { type: 'mark'; mark: 'absent' | 'exempt'; candidates: NameCandidate[]; nameText: string }
+  | { type: 'mark'; mark: 'absent' | 'exempt' | 'cheat'; candidates: NameCandidate[]; nameText: string }
   | { type: 'select'; candidates: NameCandidate[]; nameText: string }
   | { type: 'value'; value: number }
   | { type: 'absent' }
   | { type: 'exempt' }
+  | { type: 'cheat' }
   | { type: 'undo' }
   | { type: 'next' }
   | { type: 'previous' }
@@ -353,6 +361,7 @@ const CMD: [VoiceCommand['type'], string[]][] = [
 
 const ABSENT_WORDS = ['غايب', 'غايبه', 'غياب', 'غاب', 'غابت', 'ما حاضر', 'مو موجود', 'ما موجود', 'مو حاضر'];
 const EXEMPT_WORDS = ['معفي', 'معفيه', 'اعفاء', 'مستثني', 'مستثنيه'];
+const CHEAT_WORDS = ['غش', 'غاش', 'غشاش', 'غشت'];
 const FILLER = new Set(['الطالب', 'الطالبه', 'درجه', 'درجته', 'درجتها', 'الدرجه', 'ياخذ', 'اخذ', 'تاخذ', 'اخذت', 'جاب', 'جابت', 'عنده', 'عندها', 'له', 'لها', 'من', 'على', 'هو', 'هي', 'يا', 'اكتب', 'سجل', 'حط', 'ضع', 'رقم']);
 
 /**
@@ -360,12 +369,13 @@ const FILLER = new Set(['الطالب', 'الطالبه', 'درجه', 'درجت�
  * @param ordered وضع «بالترتيب»: الرقم وحده يُطبق على الطالب الحالي
  */
 export function parseCommand(text: string, students: Student[], opts: { ordered?: boolean } = {}): VoiceCommand {
-  const norm = normalizeArabic(text);
+  // «ما حاضر»، «مو موجود»: عبارة من كلمتين = غائب
+  const norm = normalizeArabic(text).replace(/(^| )(ما|مو) (حاضره?|موجوده?)(?= |$)/g, '$1غايب');
   if (!norm) return { type: 'unknown', text };
   const ws = tokens(norm);
 
   // كلمة أمر هي أيضاً اسم طالب في الشعبة (مثل «عدي»): الاسم أولى
-  const nameOnly = ws.filter((w) => !FILLER.has(w) && !ABSENT_WORDS.includes(w) && !EXEMPT_WORDS.includes(w) && !wordValue(w) && w !== 'و');
+  const nameOnly = ws.filter((w) => !FILLER.has(w) && !ABSENT_WORDS.includes(w) && !EXEMPT_WORDS.includes(w) && !CHEAT_WORDS.includes(w) && !wordValue(w) && w !== 'و');
   const asName = ws.length <= 3 && nameOnly.length ? matchStudents(nameOnly.join(' '), students) : [];
   const nameWins = asName.length > 0 && asName[0].score >= 0.9;
 
@@ -382,6 +392,8 @@ export function parseCommand(text: string, students: Student[], opts: { ordered?
   const negated = /(^| )(مو|ما|مش|ليس|موش) (غايب|غايبه|غاب|غابت|غياب)( |$)/.test(norm);
   const hasAbsent = !negated && ABSENT_WORDS.some((a) => (` ${norm} `).includes(` ${a} `));
   const hasExempt = EXEMPT_WORDS.some((a) => (` ${norm} `).includes(` ${a} `));
+  const hasCheat = ws.some((w) => CHEAT_WORDS.includes(w));
+  const markKind = hasAbsent ? 'absent' as const : hasExempt ? 'exempt' as const : hasCheat ? 'cheat' as const : null;
   const num = findNumber(ws);
 
   // رقم الطالب في القائمة بدل اسمه: «رقم ٥ تسعين» ← الطالب الخامس، درجته ٩٠
@@ -397,7 +409,7 @@ export function parseCommand(text: string, students: Student[], opts: { ordered?
       const nameText = `رقم ${n1.value}`;
       if (!st) return { type: 'unknown', text: `لا يوجد طالب برقم ${n1.value}` };
       const candidates = [{ student: st, score: 1 }];
-      if (hasAbsent || hasExempt) return { type: 'mark', mark: hasAbsent ? 'absent' : 'exempt', candidates, nameText };
+      if (markKind) return { type: 'mark', mark: markKind, candidates, nameText };
       const n2 = findNumber(rest);
       if (n2) return { type: 'grade', value: n2.value, candidates, nameText };
       return { type: 'select', candidates, nameText };
@@ -407,18 +419,18 @@ export function parseCommand(text: string, students: Student[], opts: { ordered?
   const nameTokens = ws.filter((w, i) => {
     if (num && i >= num.start && i <= num.end) return false;
     if (FILLER.has(w)) return false;
-    if (ABSENT_WORDS.includes(w) || EXEMPT_WORDS.includes(w)) return false;
+    if (ABSENT_WORDS.includes(w) || EXEMPT_WORDS.includes(w) || CHEAT_WORDS.includes(w)) return false;
     if (w === 'و') return false;
     return true;
   });
   // الاسم عادة قبل الرقم: نأخذ الكلمات قبله فقط إن وُجدت
-  const before = num ? ws.slice(0, num.start).filter((w) => !FILLER.has(w) && !ABSENT_WORDS.includes(w) && !EXEMPT_WORDS.includes(w)) : nameTokens;
+  const before = num ? ws.slice(0, num.start).filter((w) => !FILLER.has(w) && !ABSENT_WORDS.includes(w) && !EXEMPT_WORDS.includes(w) && !CHEAT_WORDS.includes(w)) : nameTokens;
   const nameText = (before.length ? before : nameTokens).join(' ');
   const candidates = nameText ? matchStudents(nameText, students) : [];
 
-  if (hasAbsent || hasExempt) {
-    if (!nameText) return hasAbsent ? { type: 'absent' } : { type: 'exempt' };
-    return { type: 'mark', mark: hasAbsent ? 'absent' : 'exempt', candidates, nameText };
+  if (markKind) {
+    if (!nameText) return { type: markKind };
+    return { type: 'mark', mark: markKind, candidates, nameText };
   }
   if (num) {
     if (!nameText) return { type: 'value', value: num.value };

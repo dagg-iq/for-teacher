@@ -1,5 +1,6 @@
 /** أدوات نصية: قوائم الأسماء الملصوقة، العدّ بالعربية، رسائل أولياء الأمور، CSV */
 import { arDigits } from './format';
+import { isHeaderText } from './sheet-import';
 import { normalizeArabic } from './voice';
 
 /**
@@ -37,6 +38,7 @@ export function parseNameList(raw: string): string[] {
   const out: string[] = [];
   for (const line of lines) {
     const cleaned = line
+      .replace(/^\s*[0-9٠-٩]*[)\].\-–:]*\t+/, '') // عمود التسلسل قبل الاسم
       .replace(/\t.*$/, '') // عمود ثانٍ ملصوق من Excel
       .replace(/^[\s‏‎]*[(\[]?[0-9٠-٩]+[)\].\-–:ـ]*\s*/, '')
       .replace(/^[-•*·]\s*/, '')
@@ -44,7 +46,7 @@ export function parseNameList(raw: string): string[] {
       .trim();
     // ليس اسماً: قصير جداً، أو سطر طويل (فقرة أو صف كامل ملصوق) — الخادم لا يقبل اسماً أطول من ١٦٠ حرفاً
     if (cleaned.length < 2 || cleaned.length > 100) continue;
-    if (/^[0-9٠-٩\s.]+$/.test(cleaned)) continue;
+    if (/^[0-9٠-٩\s.]+$/.test(cleaned) || isHeaderText(cleaned)) continue;
     const key = cleaned.replace(/[إأآ]/g, 'ا');
     if (seen.has(key)) continue;
     seen.add(key);
@@ -59,11 +61,15 @@ export function parseNameList(raw: string): string[] {
  * فيأتي «أحمد» و«احمد» معاً، ولا يختلف الترتيب بين الهاتف والحاسوب والطباعة (لا يعتمد على لغة الجهاز).
  */
 export function compareArabic(a: string, b: string): number {
-  const na = normalizeArabic(a);
-  const nb = normalizeArabic(b);
+  const na = sortKey(a);
+  const nb = sortKey(b);
   if (na !== nb) return na < nb ? -1 : 1;
   return a < b ? -1 : a > b ? 1 : 0;
 }
+
+/** الحروف الكردية والفارسية بعد أصلها العربي: پ بعد ب، چ بعد ج، ژ بعد ز، ڤ بعد ف، گ بعد ك */
+const EXTRA: Record<string, string> = { پ: 'ب\u06ff', چ: 'ج\u06ff', ژ: 'ز\u06ff', ڤ: 'ف\u06ff', گ: 'ك\u06ff', ڕ: 'ر\u06ff', ڵ: 'ل\u06ff', ۆ: 'و\u06ff', ێ: 'ي\u06ff', ە: 'ه', ھ: 'ه' };
+const sortKey = (s: string) => normalizeArabic(s).replace(/[پچژڤگڕڵۆێەھ]/g, (x) => EXTRA[x]);
 
 export function sortArabic(names: string[]): string[] {
   return [...names].sort(compareArabic);
@@ -77,6 +83,7 @@ export function iraqiPhone(raw: string | null | undefined): string | null {
   if (/^7\d{9}$/.test(d)) return `964${d}`;
   if (/^9647\d{9}$/.test(d)) return d;
   if (/^009647\d{9}$/.test(d)) return d.slice(2);
+  if (/^(00)?96407\d{9}$/.test(d)) return `964${d.slice(-10)}`;
   return d.length >= 10 ? d : null;
 }
 
@@ -86,7 +93,9 @@ export function whatsappLink(phone: string, text: string): string {
 
 /** خلية CSV آمنة */
 export function csvCell(v: unknown): string {
-  const s = v == null ? '' : String(v);
+  let s = v == null ? '' : String(v);
+  // نص يبدأ بـ = + - @ يصير معادلة في Excel: نجعله نصاً
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

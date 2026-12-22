@@ -1,6 +1,6 @@
 /** اختيار تاريخ من تقويم شهري (الأسبوع يبدأ السبت كما في المدارس العراقية) */
 import { arDigits, isoDay, parseIsoDay } from '@nahj/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { PressScale } from './motion';
 import { Sheet } from './sheet';
@@ -24,6 +24,8 @@ export function DateSheet({ visible, value, onClose, onPick, max, marked, offDay
   const { c } = useTheme();
   const start = parseIsoDay(value);
   const [ym, setYm] = useState({ y: start.getFullYear(), m: start.getMonth() });
+  // تُفتح دائماً على شهر اليوم المختار (قد تغيّر بالأسهم بعد آخر فتح)
+  useEffect(() => { if (visible) { const d = parseIsoDay(value); setYm({ y: d.getFullYear(), m: d.getMonth() }); } }, [visible, value]);
   const limit = max ?? isoDay();
   const first = new Date(ym.y, ym.m, 1);
   const lead = (first.getDay() + 1) % 7; // السبت أول الأسبوع

@@ -1,5 +1,5 @@
 import {
-  arDigits, cloneColumns, formatScore, MARK_LABEL, parseNumber, type GradeColumn, type SheetRow, countGrades } from '@nahj/shared';
+  arDigits, formatScore, MARK_LABEL, parseNumber, type GradeColumn, type SheetRow, countGrades } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
@@ -8,14 +8,15 @@ import { Pill } from '@/components/kit';
 import { PressScale, tap } from '@/components/motion';
 import { Sheet, SheetItem } from '@/components/sheet';
 import { Button, Card, Chip, Empty, Field, Header, IconButton, Row, Screen, Segmented, T } from '@/components/ui';
-import { all, get, insert, remove, update, useQuery } from '@/data/db';
-import { setGrade, setOverride } from '@/data/grades';
+import { all, get, update, useQuery } from '@/data/db';
+import { copyBook, setGrade, setOverride } from '@/data/grades';
 import { allSections, linkLabel, sectionLabel, sheetOf } from '@/data/queries';
 import { useWide } from '@/lib/hooks';
 import { Alert } from '@/lib/dialog';
 import { exportBookXlsx } from '@/lib/export';
 import { fonts, useTheme } from '@/lib/theme';
 import { toast } from '@/lib/toast';
+import { removeWithUndo } from '@/lib/undo';
 
 type Mode = 'entry' | 'table';
 
@@ -54,7 +55,7 @@ export default function BookScreen() {
   const dependents = all('gradebooks').filter((b) => b.id !== book.id && b.columns.some((x) => x.kind === 'link' && x.source?.book_id === book.id));
   const del = () => Alert.alert('حذف السجل؟', `سيُحذف «${book.title}» وكل درجاته.${dependents.length ? `\n\nتحذير: ${dependents.map((d) => `«${d.title}»`).join('، ')} ${dependents.length > 1 ? 'تحسب' : 'يحسب'} منه، وستصبح ${dependents.length > 1 ? 'نتائجها' : 'نتيجته'} فارغة. للإخفاء بدل الحذف استعمل «أرشفة».` : ''}`, [
     { text: 'إلغاء', style: 'cancel' },
-    { text: 'حذف', style: 'destructive', onPress: () => { remove('gradebooks', book.id); toast('حُذف السجل', { icon: 'trash' }); if (router.canGoBack()) router.back(); else router.replace('/grades'); } },
+    { text: 'حذف', style: 'destructive', onPress: () => { removeWithUndo('gradebooks', book.id, 'حُذف السجل'); if (router.canGoBack()) router.back(); else router.replace('/grades'); } },
   ]);
   const sources = [...new Map(book.columns.filter((x) => x.kind === 'link' && x.source).map((x) => [x.source!.book_id, get('gradebooks', x.source!.book_id)])).values()].filter(Boolean);
   const critical = rows.reduce((n, r) => n + Object.keys(r.critical).length, 0);
@@ -344,12 +345,16 @@ function EntryRow({ row, index, col, bookId, decider, inputRef, onNext, divider,
   const v = (mark === 'absent' || mark === 'cheat') && !row.values[col.id] ? null : row.values[col.id];
   const [text, setText] = useState(v == null ? '' : arDigits(v));
   const [bad, setBad] = useState(false);
-  useEffect(() => { setText(v == null ? '' : arDigits(v)); }, [v]);
+  // المرور على الخانة بلا كتابة لا يغيّر شيئاً (كان يمسح غ / م / غش)
+  const edited = useRef(false);
+  useEffect(() => { setText(v == null ? '' : arDigits(v)); edited.current = false; }, [v, mark]);
 
   const commit = (t: string) => {
+    if (!edited.current) return true;
     const s = t.trim();
     if (!s) {
-      if (v != null || mark) setGrade(bookId, row.student.id, col.id, null, null);
+      // كتب رقماً ثم مسحه وفي الخانة علامة: تبقى العلامة (تُلغى بزرّها)
+      if (v != null) setGrade(bookId, row.student.id, col.id, null, null);
       setBad(false);
       return true;
     }
@@ -391,8 +396,8 @@ function EntryRow({ row, index, col, bookId, decider, inputRef, onNext, divider,
       <TextInput
         ref={inputRef}
         value={mark === 'absent' && !text ? '' : text}
-        onChangeText={(t) => { setText(t); setBad(false); }}
-        onBlur={() => { if (!commit(text)) { setText(v == null ? '' : arDigits(v)); setBad(false); } }}
+        onChangeText={(t) => { edited.current = true; setText(t); setBad(false); }}
+        onBlur={() => { if (!commit(text)) { setText(v == null ? '' : arDigits(v)); setBad(false); } edited.current = false; }}
         onSubmitEditing={() => { if (commit(text)) onNext(); }}
         blurOnSubmit={false}
         returnKeyType="next"
@@ -506,11 +511,10 @@ function CopySheet({ visible, onClose, id }: { visible: boolean; onClose: () => 
       </View>
       <Button title="نسخ" icon="copy" disabled={!picked.length || !b} onPress={() => {
         if (!b) return;
-        for (const sid of picked) {
-          const { columns, result } = cloneColumns(b.columns, b.result);
-          insert('gradebooks', { section_id: sid, title: b.title, template: b.template, columns, result, year: b.year });
-        }
-        toast('نُسخ السجل', { icon: 'check' });
+        let unlinked = 0;
+        for (const sid of picked) unlinked += copyBook(b, sid).unlinked;
+        if (unlinked) Alert.alert('نُسخ السجل', 'فيه أعمدة كانت تأخذ درجتها من سجل آخر لا نظير له في الشعبة الجديدة، فصارت حقول إدخال. يمكنك ربطها من «الحقول».');
+        else toast('نُسخ السجل', { icon: 'check' });
         setPicked([]);
         onClose();
       }} />

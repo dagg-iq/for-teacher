@@ -5,8 +5,10 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { exportBackup, importBackup, syncState, wipeLocal, type Backup } from '@/data/db';
-import { syncNow, type AccountStatus } from '@/data/sync';
+import { exportBackup, flush, importBackup, syncState, wipeLocal, type Backup } from '@/data/db';
+import { SETTINGS_KNOWN, syncNow, type AccountStatus } from '@/data/sync';
+import { bigStore } from './bigstore';
+import { toast } from './toast';
 import { IS_DESKTOP, SYNC_BACKEND } from './config';
 import { onConnectivity } from './online';
 import { unregisterDevice } from './push';
@@ -63,24 +65,50 @@ export function exchangeCode(code: string): Promise<void> {
  *    يُحفظ نسخةً جانبية باسم ذلك الحساب، ويُستعاد ويُرفع تلقائياً حين يدخل صاحبه مرة أخرى.
  */
 const PARKED = (uid: string) => `nahj.parked.${uid}`;
-async function claimLocalData(userId: string) {
-  const owner = await AsyncStorage.getItem(OWNER).catch(() => null);
+/** يحفظ ما لم يُرفع نسخةً جانبية ويتأكد أنها كُتبت. إن فشل الحفظ يرمي خطأً: لا يجوز المسح بعده */
+async function park(owner: string) {
+  if (syncState.pendingCount() === 0) return;
+  const raw = JSON.stringify(exportBackup(true));
+  await bigStore.setItem(PARKED(owner), raw);
+  if ((await bigStore.getItem(PARKED(owner)))?.length !== raw.length) throw new Error('park');
+}
+const CANT_PARK = 'على هذا الجهاز تغييرات لم تُرفع بعد، وتعذّر حفظ نسخة منها (المساحة ممتلئة؟). لم نمسح شيئاً.';
+
+/** يُنفَّذ واحداً بعد الآخر: فتح التطبيق وإشعار الدخول قد يصلان معاً، والمسح مرتين يضيّع ما استُعيد بينهما */
+let claiming: Promise<void> = Promise.resolve();
+function claimLocalData(userId: string): Promise<void> {
+  const p = claiming.then(() => doClaim(userId));
+  claiming = p.catch(() => {});
+  return p;
+}
+
+async function doClaim(userId: string) {
+  // خطأ في القراءة يُرمى (لا يُعامَل «بلا صاحب»): وإلا رُفعت بيانات حساب إلى حساب آخر
+  const owner = await AsyncStorage.getItem(OWNER);
   if (owner === userId) return;
-  if (owner && owner !== userId) {
-    if (syncState.pendingCount() > 0) {
-      await AsyncStorage.setItem(PARKED(owner), JSON.stringify(exportBackup(true))).catch(() => {});
-    }
+  if (owner) {
+    try { await park(owner); } catch { throw new Error(`${CANT_PARK} ادخل بالحساب السابق أولاً لترفعها.`); }
     await wipeLocal();
   } else {
     syncState.markAllDirty();
   }
-  await AsyncStorage.setItem(OWNER, userId).catch(() => {});
-  // تغييرات هذا الحساب التي لم تُرفع قبل أن يدخل غيره على الهاتف
-  const parked = await AsyncStorage.getItem(PARKED(userId)).catch(() => null);
-  if (parked) {
-    try { importBackup(JSON.parse(parked) as Backup); } catch { /* نسخة تالفة */ }
-    await AsyncStorage.removeItem(PARKED(userId)).catch(() => {});
+  await AsyncStorage.setItem(OWNER, userId);
+  // تغييرات هذا الحساب التي لم تُرفع قبل أن يخرج أو يدخل غيره على الهاتف
+  const parked = await bigStore.getItem(PARKED(userId)).catch(() => null);
+  if (!parked) return;
+  let b: Backup;
+  try {
+    b = JSON.parse(parked) as Backup;
+    importBackup(b);
+  } catch {
+    // نسخة تالفة: تبقى خاماً للاستعادة اليدوية
+    await bigStore.setItem(`nahj.corrupt.parked.${userId}.${Date.now()}`, parked).catch(() => {});
+    await bigStore.removeItem(PARKED(userId)).catch(() => {});
+    return;
   }
+  if (b.settings_dirty !== false) await AsyncStorage.setItem(`${SETTINGS_KNOWN}.${userId}`, '1').catch(() => {});
+  // لا تُحذف النسخة الجانبية إلا بعد أن كُتب محتواها فعلاً
+  await flush().then(() => bigStore.removeItem(PARKED(userId))).catch(() => {});
 }
 
 const STATUS = (uid: string) => `nahj.status.${uid}`;
@@ -197,7 +225,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const next = s ?? (e === 'SIGNED_OUT' ? null : await storedSession());
         hadSession = !!next;
         if (!alive) return;
-        if (next) await claimLocalData(next.user.id);
+        if (next) {
+          try { await claimLocalData(next.user.id); } catch (err) {
+            // لا نفتح حساباً فوق بيانات حساب آخر لم تُحفظ: نخرج ونُبقي كل شيء كما هو
+            hadSession = false;
+            toast(err instanceof Error ? err.message : 'تعذّر فتح الحساب', { tone: 'bad', icon: 'info' });
+            supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+            return;
+          }
+        }
+        if (!alive) return;
         setSession((cur) => (cur && next && cur.access_token === next.access_token ? cur : next));
       })();
     });
@@ -258,10 +295,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signOut: async (wipe) => {
       // محاولة أخيرة لرفع ما لم يُرفع قبل الخروج
       await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
+      if (wipe && syncState.pendingCount() > 0) {
+        // ما لم يُرفع يُحفظ نسخةً جانبية ويعود عند الدخول القادم — وإن تعذّر حفظها لا نمسح ولا نخرج
+        const uid = session?.user.id ?? await AsyncStorage.getItem(OWNER);
+        if (!uid) throw new Error(CANT_PARK);
+        try { await park(uid); } catch { throw new Error(CANT_PARK); }
+      }
       await unregisterDevice();
       await supabase.auth.signOut().catch(() => {});
       if (wipe) {
-        await wipeLocal();
+        await wipeLocal(true);
         await AsyncStorage.removeItem(OWNER).catch(() => {});
       }
     },
@@ -269,7 +312,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const error = await backend.deleteAccount().then(() => null, (e: unknown) => e);
       if (error) throw new Error('تعذّر حذف الحساب. تأكد من الإنترنت وحاول مرة أخرى.');
       await supabase.auth.signOut().catch(() => {});
-      await wipeLocal();
+      await wipeLocal(true);
       await AsyncStorage.removeItem(OWNER).catch(() => {});
     },
   }), [ready, session, status, checkStatus]);
