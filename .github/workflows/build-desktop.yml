@@ -76,7 +76,9 @@ jobs:
           prerelease: true
           files: apps/desktop/dist/*.exe
 
+      # زر الموقع من الفرع الرئيسي فقط؛ البناء من فرع آخر = نسخة تجربة
       - name: Point the site's Windows button at the new version
+        if: (github.ref_name == github.event.repository.default_branch || github.ref_name == 'main')
         env:
           GH_TOKEN: ${{ github.token }}
           N: ${{ github.run_number }}

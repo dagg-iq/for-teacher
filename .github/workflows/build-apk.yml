@@ -141,8 +141,9 @@ jobs:
           prerelease: true
           files: out/nahj.apk
 
+      # النشر للمدرسين وزر الموقع من الفرع الرئيسي فقط؛ البناء من فرع آخر = نسخة تجربة في Releases هذا المستودع
       - name: Publish to public releases repo
-        if: env.HAS_RELEASES_TOKEN == 'true'
+        if: env.HAS_RELEASES_TOKEN == 'true' && (github.ref_name == github.event.repository.default_branch || github.ref_name == 'main')
         uses: softprops/action-gh-release@v2
         with:
           repository: ${{ env.RELEASES_REPO }}
@@ -154,7 +155,7 @@ jobs:
           files: out/nahj.apk
 
       - name: Point the site's download button at the new version
-        if: env.HAS_RELEASES_TOKEN == 'true'
+        if: env.HAS_RELEASES_TOKEN == 'true' && (github.ref_name == github.event.repository.default_branch || github.ref_name == 'main')
         env:
           GH_TOKEN: ${{ github.token }}
           N: ${{ github.run_number }}
