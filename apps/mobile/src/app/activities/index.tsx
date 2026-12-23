@@ -156,7 +156,7 @@ const PointRow = memo(function PointRow({ id, name, no, divider, absent, total, 
           <T size={15} weight="medium" fit>{name}</T>
           {absent || asked ? <T dim size={11}>{absent ? 'غائب' : `أجاب ${arDigits(answers)} من ${arDigits(asked)}`}</T> : null}
         </View>
-        {today != null ? <Pill small tone={today > 0 ? 'good' : today < 0 ? 'bad' : 'neutral'} label={`في اليوم ${signed(today)}`} /> : null}
+        {today != null ? <Pill small tone={today > 0 ? 'good' : today < 0 ? 'bad' : 'neutral'} label={`اليوم ${signed(today)}`} /> : null}
         <T display size={22} color={total ? c.accent : c.ink3} style={{ minWidth: 34, textAlign: 'center' }}>{formatScore(total)}</T>
       </PressScale>
       <IconButton name="more-v" label={`تفاصيل ${name}`} size={34} onPress={() => onMore(id)} />
@@ -252,7 +252,7 @@ function List({ sectionId, filter, link }: { sectionId: string; filter?: string;
     </>
   );
 }
-const monthTitle = (m: string) => formatDate(parseIsoDay(`${m}-01`)).replace(/^\S+\s+/, '');
+const monthTitle = (m: string) => `شهر ${arDigits(`${m.slice(5)}/${m.slice(0, 4)}`)}`;
 
 // ------------------------------------------------------------------ المجموع
 function Totals({ sectionId, filter, link }: { sectionId: string; filter?: string; link: string }) {

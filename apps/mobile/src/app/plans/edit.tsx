@@ -103,7 +103,17 @@ export default function PlanEdit() {
       </View>
       <Field label="خطوات الدرس (العرض)" value={steps} onChangeText={setSteps} multiline placeholder={arDigits('التمهيد (5 د)\nالعرض (30 د)\nالخاتمة (5 د)')} style={{ minHeight: 110 }} />
       <Field label="التقويم" value={evaluation} onChangeText={setEvaluation} multiline style={{ minHeight: 70 }} />
-      <Field label="الواجب البيتي" value={homework} onChangeText={setHomework} />
+      <View style={{ gap: 8 }}>
+        <Field label="الواجب البيتي" value={homework} onChangeText={setHomework} />
+        {homework.trim() ? (
+          <View style={{ flexDirection: 'row' }}>
+            <Chip small label="اجعله نشاطاً بدرجات" onPress={() => router.push({ pathname: '/activities/edit', params: {
+              title: homework.trim().replace(/\s+/g, ' ').slice(0, 200), kind: 'homework', date: isoDay(date), ...(subject ? { subject } : {}),
+              sections: (sectionIds.length ? sectionIds : classId ? sectionsOf(classId).map((s) => s.id) : []).join(','),
+            } } as never)} />
+          </View>
+        ) : null}
+      </View>
       <ToggleRow title="نُفّذ الدرس" value={done} onChange={setDone} />
       <Row gap={8}>
         <Button title="طباعة" icon="print" variant="secondary" disabled={!title.trim()} onPress={() => save((pid) => router.push(`/print?kind=plan&id=${pid}`))} />

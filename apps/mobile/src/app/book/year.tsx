@@ -1,4 +1,4 @@
-import { arDigits, buildYearSet, COMPONENT_PRESETS, countSections, sameSubject, uniqueSubjects, type Component } from '@nahj/shared';
+import { arDigits, buildYearSet, countSections, defaultComponents, sameSubject, uniqueSubjects, type Component } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
@@ -9,7 +9,7 @@ import { SubjectBar } from '@/components/subject-bar';
 import { Button, Card, Empty, Header, Row, Screen, Segmented, T } from '@/components/ui';
 import { count, getSettings, useQuery } from '@/data/db';
 import { createYearSet } from '@/data/grades';
-import { allSections, booksOfSection, hasSubjects, subjectsOf } from '@/data/queries';
+import { allSections, booksOfSection, hasSubjects, sectionClass, subjectsOf } from '@/data/queries';
 import { useTheme } from '@/lib/theme';
 import { Alert } from '@/lib/dialog';
 import { toast } from '@/lib/toast';
@@ -20,7 +20,7 @@ export default function YearSetup() {
   const { c } = useTheme();
   const sections = useQuery(() => allSections().map((s) => ({ s, n: count('students', (x) => x.section_id === s.id) })));
   const [picked, setPicked] = useState<string[]>(section ? [section] : sections.length === 1 ? [sections[0].s.id] : []);
-  const [components, setComponents] = useState<Component[]>(COMPONENT_PRESETS[0].items.map((x) => ({ ...x })));
+  const [components, setComponents] = useState<Component[]>(defaultComponents(sectionClass(section)?.stage));
   const [midSame, setMidSame] = useState<'one' | 'same'>('one');
   // القيم الافتراضية من «إعدادات الدرجات» (مكان واحد لها)
   const prefs = getSettings().prefs;

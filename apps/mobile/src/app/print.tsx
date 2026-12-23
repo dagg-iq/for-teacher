@@ -243,7 +243,7 @@ export default function PrintStudio() {
       {Platform.OS !== 'web' ? <Button title="PDF" icon="share" variant="secondary" style={{ flex: 1 }} disabled={!paged || !enabled || busy} onPress={() => act('pdf')} /> : null}
     </Row>
   );
-  const headerRight = paged ? <Pill label={`${arDigits(paged.pages)} ${paged.pages === 1 ? 'صفحة' : paged.pages === 2 ? 'صفحتان' : paged.pages <= 10 ? 'صفحات' : 'صفحة'}`} tone="info" /> : null;
+  const headerRight = paged ? <Pill label={paged.pages === 1 ? 'صفحة واحدة' : paged.pages === 2 ? 'صفحتان' : `${arDigits(paged.pages)} ${paged.pages <= 10 ? 'صفحات' : 'صفحة'}`} tone="info" /> : null;
 
   if (wide) {
     return (

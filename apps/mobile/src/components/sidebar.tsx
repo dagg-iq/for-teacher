@@ -21,6 +21,7 @@ const MAIN: { key: string; label: string; icon: IconName; href: string }[] = [
 
 const TOOLS: { key: string; label: string; icon: IconName; href: string }[] = [
   { key: 'attendance', label: 'الحضور والغياب', icon: 'check-square', href: '/attendance' },
+  { key: 'messages', label: 'رسائل أولياء الأمور', icon: 'whatsapp', href: '/messages' },
   { key: 'activities', label: 'النشاطات والمشاركة', icon: 'star', href: '/activities' },
   { key: 'reports', label: 'التقارير', icon: 'pie', href: '/reports' },
   { key: 'exams', label: 'إنشاء الأسئلة', icon: 'quiz', href: '/exams' },

@@ -8,6 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const { readTable } = require('./store.cjs');
 
 const dir = process.argv[2] || '/tmp/web';
 const shots = process.env.SHOTS || path.join(__dirname, 'shots');
@@ -27,6 +28,7 @@ const ROUTES = (process.env.ROUTES || [
   '/class/new', '/book/new', '/voice', '/attendance', '/plans', '/plans/edit', '/tasks', '/picker', '/timer',
   '/account', '/settings', '/settings/profile', '/settings/students', '/settings/grades', '/settings/attendance', '/settings/backups',
   '/about', '/schedule/setup', '/reports', '/book/year', '/licenses', '/print?kind=timetable', '/attendance?tab=log',
+  '/messages', '/messages?filter=missing', '/messages?filter=failing', '/messages?filter=all', '/activities', '/activities?tab=list', '/activities?tab=totals', '/activities/edit', '/activities/carry',
 ].join(',')).split(',');
 
 (async () => {
@@ -40,6 +42,8 @@ const ROUTES = (process.env.ROUTES || [
     locale: 'ar-IQ',
   });
   const page = await ctx.newPage();
+  // المظهر الداكن إعداد في التطبيق لا يتبع النظام
+  if (process.env.THEME === 'dark') await ctx.addInitScript(() => localStorage.setItem('nahj.theme', 'dark'));
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource|placeholder\.supabase/.test(m.text())) errors.push(`console: ${m.text()}`); });
@@ -56,11 +60,9 @@ const ROUTES = (process.env.ROUTES || [
     await page.waitForTimeout(1500);
   }
   // معرفات من البيانات المحفوظة
-  const ids = await page.evaluate(() => {
-    // التخزين مقسّم: nahj.b.<جدول>.<0..15> = { rows, dirty }
-    const get = (t) => { const out = []; for (let b = 0; b < 16; b++) out.push(...(JSON.parse(localStorage.getItem(`nahj.b.${t}.${b}`) || 'null')?.rows ?? [])); return out.filter((r) => !r.deleted); };
-    return { classes: get('classes'), sections: get('sections'), students: get('students'), books: get('gradebooks') };
-  });
+  await page.waitForTimeout(800);
+  const ids = {};
+  for (const [k, t] of [['classes', 'classes'], ['sections', 'sections'], ['students', 'students'], ['books', 'gradebooks'], ['activities', 'activities']]) ids[k] = await readTable(page, t);
   if (!ids.sections.length || !ids.books.length) throw new Error('لم تُقرأ البيانات التجريبية من التخزين');
   const extra = [];
   if (ids.classes[0]) extra.push(`/class/${ids.classes[0].id}`);
@@ -68,6 +70,11 @@ const ROUTES = (process.env.ROUTES || [
     `/print?kind=report&id=${ids.sections[0].id}`, `/print?kind=list&id=${ids.sections[0].id}`, `/print?kind=attendance&id=${ids.sections[0].id}`);
   if (ids.students[0]) extra.push(`/student/${ids.students[0].id}`, `/print?kind=student&id=${ids.students[0].id}`);
   if (ids.books[0]) extra.push(`/book/${ids.books[0].id}`, `/book/columns?id=${ids.books[0].id}`, `/book/stats?id=${ids.books[0].id}`, `/voice?book=${ids.books[0].id}`, `/print?kind=book&id=${ids.books[0].id}`);
+  if (ids.activities[0]) {
+    const a = ids.activities[0];
+    extra.push(`/activities/${a.id}`, `/activities/edit?id=${a.id}`, `/activities/carry?activity=${a.id}`, `/activities/carry?section=${a.section_id}`, `/print?kind=activities&id=${a.section_id}`,
+      `/section/${a.section_id}`, `/grades?section=${a.section_id}`, `/reports?section=${a.section_id}&subject=${encodeURIComponent('الرياضيات')}`, `/student/${ids.students.find((x) => x.section_id === a.section_id).id}`, `/class/new?id=${ids.classes.find((k) => k.more_subjects?.length).id}`);
+  }
   const all = process.env.ROUTES ? ROUTES : [...ROUTES, ...extra];
   let i = 2;
   for (const r of all) {

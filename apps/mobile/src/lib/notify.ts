@@ -11,6 +11,7 @@ import { slotTitle } from '@/data/queries';
 
 const CHANNEL = 'classes';
 const TASKS_CHANNEL = 'tasks';
+const TIMER_ID = 'nahj-timer';
 let configured = false;
 
 async function setup() {
@@ -53,13 +54,15 @@ export async function rescheduleAll(force = false) {
   const slots = all('slots').filter((x) => slotTitle(x, false));
   const tasks = all('tasks').filter((t) => !t.done && t.due && t.remind != null && Date.parse(t.due) - (t.remind ?? 0) * 60000 > Date.now());
   const wantClasses = s.prefs.classReminders && cfg.remind > 0 && !!s.timetable;
-  const hash = JSON.stringify([wantClasses, cfg, slots.map((x) => [x.day, x.period, x.section_id, x.label, x.room]), tasks.map((t) => [t.id, t.due, t.remind, t.title])]);
+  const hash = JSON.stringify([wantClasses, cfg, slots.map((x) => [x.day, x.period, slotTitle(x, false), x.room]), tasks.map((t) => [t.id, t.due, t.remind, t.title])]);
   if (!force && hash === lastHash) return;
   const ok = await ensurePermission(false);
   if (!ok) return;
   // بعد الإذن فقط: من سمح بالإشعارات لاحقاً من إعدادات الهاتف تُجدول تذكيراته
   lastHash = hash;
-  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+  // كل التذكيرات إلا مؤقت الحصة الجاري
+  const old = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  await Promise.all(old.filter((n) => n.identifier !== TIMER_ID).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})));
 
   if (wantClasses) {
     for (const slot of slots) {
@@ -83,6 +86,24 @@ export async function rescheduleAll(force = false) {
   }
 
   for (const t of tasks) await scheduleTask(t);
+}
+
+// ترتيب الطلبات محفوظ: إيقاف المؤقت بعد تشغيله مباشرة لا يترك إشعاراً
+let timerQueue: Promise<unknown> = Promise.resolve();
+
+/** إشعار بانتهاء مؤقت الحصة إن أُغلقت الشاشة أو خرج المدرس من التطبيق (null = إلغاء) */
+export function setTimerAlert(endsAt: number | null) {
+  if (Platform.OS === 'web') return;
+  timerQueue = timerQueue.then(async () => {
+    await Notifications.cancelScheduledNotificationAsync(TIMER_ID).catch(() => {});
+    if (endsAt == null || endsAt <= Date.now() || !(await ensurePermission(false))) return;
+    await Notifications.scheduleNotificationAsync({
+      identifier: TIMER_ID,
+      content: { title: 'انتهى الوقت', body: 'مؤقت الحصة', sound: true, data: { route: '/timer' } },
+      // ثانية إضافية: والشاشة مفتوحة يُلغى قبل أن يظهر (الصوت يكفي)
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(endsAt + 1000), channelId: CHANNEL },
+    });
+  }).catch(() => {});
 }
 
 async function scheduleTask(t: Task) {

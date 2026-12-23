@@ -12,6 +12,7 @@ import { useTheme } from '@/lib/theme';
 
 const TOOLS: { icon: IconName; title: string; subtitle: string; href: string }[] = [
   { icon: 'pie', title: 'التقارير', subtitle: 'نتائج كل شعبة بالفصول والسعي، والراسبون، وExcel وPDF', href: '/reports' },
+  { icon: 'whatsapp', title: 'رسائل أولياء الأمور', subtitle: 'الغائبون اليوم، ومن لم يسلّموا، والراسبون: رسالة جاهزة لكل ولي أمر', href: '/messages' },
   { icon: 'star', title: 'النشاطات والمشاركة', subtitle: 'واجبات ومشاريع بدرجاتها، ونقطة لكل من أجاب، ونقل المجموع إلى السجل', href: '/activities' },
   { icon: 'check-square', title: 'الحضور والغياب', subtitle: 'تسجيل يومي سريع وسجل الأيام', href: '/attendance' },
   { icon: 'quiz', title: 'إنشاء الأسئلة', subtitle: 'أوراق امتحانات الإنكليزي: قوالب، بنك أسئلة، نماذج A/B، مفتاح إجابة، Word', href: '/exams' },

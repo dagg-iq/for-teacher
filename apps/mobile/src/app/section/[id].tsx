@@ -1,4 +1,4 @@
-import { arDigits, classSubjects, countStudents, normalizeArabic, parseNameList, sameSubject, subjectsLabel } from '@nahj/shared';
+import { arDigits, classSubjects, countStudents, normalizeArabic, parseNameList, parseNumber, sameSubject, subjectsLabel } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { TextInput, View } from 'react-native';
@@ -156,6 +156,18 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
     [list[i], list[j]] = [list[j], list[i]];
     lockOrder(list);
   };
+  /** نقل مباشر إلى رقم (أسرع من عشرات الضغطات على السهم) */
+  const [moving, setMoving] = useState<{ i: number; text: string } | null>(null);
+  const target = moving ? parseNumber(moving.text) : null;
+  const okTarget = target != null && Number.isInteger(target) && target >= 1 && target <= students.length;
+  const moveTo = () => {
+    if (!moving || !okTarget) return;
+    const list = [...students];
+    const [x] = list.splice(moving.i, 1);
+    list.splice(target! - 1, 0, x);
+    lockOrder(list);
+    setMoving(null);
+  };
   const toSequence = (fromAlpha: boolean) => {
     if (fromAlpha) lockOrder();
     setSectionOrder(sectionId, 'number');
@@ -204,6 +216,7 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
                   <T size={15} weight="medium" style={{ flex: 1 }} fit>{s.name}</T>
                   {reorder ? (
                     <>
+                      <Chip small label="إلى رقم…" onPress={() => setMoving({ i, text: '' })} />
                       <View style={{ opacity: i === 0 ? 0.3 : 1 }}><IconButton name="up" label={`تقديم ${s.name}`} size={34} onPress={i === 0 ? undefined : () => move(i, -1)} /></View>
                       <View style={{ opacity: i === students.length - 1 ? 0.3 : 1 }}><IconButton name="down" label={`تأخير ${s.name}`} size={34} onPress={i === students.length - 1 ? undefined : () => move(i, 1)} /></View>
                     </>
@@ -221,6 +234,13 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
         </>
       )}
 
+      <Sheet visible={!!moving} onClose={() => setMoving(null)}>
+        <T display size={20} fit>{moving ? students[moving.i]?.name ?? '' : ''}</T>
+        <View style={{ gap: 12, marginTop: 8 }}>
+          <Field label={`الرقم الجديد (من ${arDigits(1)} إلى ${arDigits(students.length)})`} value={moving?.text ?? ''} onChangeText={(text) => setMoving((m) => (m ? { ...m, text } : m))} onSubmitEditing={moveTo} keyboardType="number-pad" autoFocus />
+          <Button title="نقل" icon="check" disabled={!okTarget} onPress={moveTo} />
+        </View>
+      </Sheet>
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <T display size={20}>الطلاب</T>
         <View style={{ gap: 6, paddingVertical: 8 }}>
@@ -240,6 +260,7 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
         {!alpha ? <SheetItem icon="sort" label="ترتيب الطلاب يدوياً" onPress={() => { setMenu(false); setQ(''); setReorder(true); }} /> : null}
         <SheetItem icon="upload" label="إضافة قائمة (لصق أو Excel)" onPress={() => { setMenu(false); router.push(`/section/import?id=${sectionId}`); }} />
         <SheetItem icon="excel" label="تصدير القائمة Excel" onPress={() => { setMenu(false); exportStudentList(sectionId).catch((e) => toast(String(e.message ?? e), { tone: 'bad' })); }} />
+        <SheetItem icon="whatsapp" label="رسائل أولياء الأمور" onPress={() => { setMenu(false); router.push(`/messages?section=${sectionId}`); }} />
         <SheetItem icon="print" label="طباعة قائمة الأسماء / PDF" onPress={() => { setMenu(false); router.push(`/print?kind=list&id=${sectionId}`); }} />
         <SheetItem icon="settings" label="إعدادات الطلاب" onPress={() => { setMenu(false); router.push('/settings/students'); }} />
       </Sheet>

@@ -61,7 +61,7 @@ export default function Home() {
           <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
             <Stat label="درجات حرجة" value={d.critical} icon="info" tone={d.critical ? 'warn' : undefined}
               onPress={() => (d.criticalBook ? router.push(`/book/${d.criticalBook.id}`) : router.push('/grades'))} />
-            <Stat label={d.takenToday ? 'غياب اليوم' : 'الحضور لم يُسجَّل اليوم'} value={d.takenToday ? d.absentToday : '—'} icon="check-square" tone={d.absentToday ? 'warn' : undefined} onPress={() => router.push('/attendance')} />
+            <Stat label={d.takenToday ? 'غياب اليوم' : 'حضور اليوم'} value={d.takenToday ? d.absentToday : '—'} icon="check-square" tone={d.absentToday ? 'warn' : undefined} onPress={() => router.push('/attendance')} />
           </View>
 
           <QuickActions />

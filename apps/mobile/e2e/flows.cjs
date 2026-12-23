@@ -8,6 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const { readTable } = require('./store.cjs');
 
 const dir = process.argv[2] || '/tmp/web';
 const shots = process.env.SHOTS || path.join(__dirname, 'shots');
@@ -30,12 +31,7 @@ const ok = (cond, msg) => { console.log(cond ? '✓' : '✗', msg); if (!cond) f
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar-IQ' })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  // التخزين مقسّم: nahj.b.<جدول>.<0..15> = { rows, dirty }
-  const db = (t) => page.evaluate((t) => {
-    const out = [];
-    for (let b = 0; b < 16; b++) out.push(...(JSON.parse(localStorage.getItem(`nahj.b.${t}.${b}`) || 'null')?.rows ?? []));
-    return out.filter((r) => !r.deleted);
-  }, t);
+  const db = (t) => readTable(page, t);
   const wait = (ms = 400) => page.waitForTimeout(ms);
   const click = async (text, exact = true) => { await page.getByText(text, { exact }).first().click(); await wait(); };
 
@@ -153,18 +149,18 @@ const ok = (cond, msg) => { console.log(cond ? '✓' : '✗', msg); if (!cond) f
   // ٥) السعي من السجلات + الدرجات الحرجة: أحمد علي ٤٨ في الشهر الأول و٤٧ في الثاني ← ٤٨ (حرجة) ← يرفعها المدرس إلى ٥٠
   {
     const ahmad = byName['أحمد علي حسين'];
-    await page.evaluate(({ ahmad, book, book2 }) => {
+    const allGrades = await readTable(page, 'grades', true);
+    // تُكتب في localStorage كنسخة سابقة من التطبيق: تُنقل إلى IndexedDB عند الفتح التالي (اختبار للترحيل نفسه)
+    await page.evaluate(({ ahmad, book, book2, all }) => {
       const now = new Date().toISOString();
       const bucketOf = (id) => { let h = 2166136261; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % 16; };
-      const all = [];
-      for (let b = 0; b < 16; b++) all.push(...(JSON.parse(localStorage.getItem(`nahj.b.grades.${b}`) || 'null')?.rows ?? []));
       const gs = all.filter((g) => !(g.student_id === ahmad && (g.gradebook_id === book.id || g.gradebook_id === book2.id)));
       const put = (b, vals) => b.columns.filter((c) => c.kind === 'input').forEach((c, i) => gs.push({ id: `${b.id}|${ahmad}|${c.id}`, gradebook_id: b.id, student_id: ahmad, column_id: c.id, value: vals[i], mark: null, created_at: now, updated_at: now }));
       put(book, [30, 5, 13]); put(book2, [30, 5, 12]);
       const parts = Array.from({ length: 16 }, () => ({ rows: [], dirty: [] }));
       for (const g of gs) parts[bucketOf(g.id)].rows.push(g);
       parts.forEach((p, b) => localStorage.setItem(`nahj.b.grades.${b}`, JSON.stringify(p)));
-    }, { ahmad, book, book2 });
+    }, { ahmad, book, book2, all: allGrades });
     await page.goto(base + `/book/${term1.id}`, { waitUntil: 'networkidle' });
     await wait(1200);
     ok((await page.getByText(/حرجة قريبة من النجاح/).count()) > 0, 'سعي الفصل: يُحسب من الشهرين وينبّه بالدرجة الحرجة (٤٨)');
@@ -194,7 +190,11 @@ const ok = (cond, msg) => { console.log(cond ? '✓' : '✗', msg); if (!cond) f
     await page.screenshot({ path: `${shots}/flow-import.png` });
     ok((await page.getByText('غير موجود', { exact: true }).count()) > 0, 'الاستيراد: الاسم الغريب «غير موجود»');
     ok((await page.getByText(/«ت» في الملف/).count()) === 0, 'الاستيراد: عمود التسلسل لا يُعامل كدرجات');
+    const before = (await db('grades')).find((g) => g.student_id === byName['أحمد علي حسين'] && g.column_id === m1.id)?.value;
     await page.getByText('استيراد', { exact: true }).last().click();
+    await wait(800);
+    ok((await page.getByText('درجات مسجلة ستتغير').count()) > 0 && (await db('grades')).find((g) => g.student_id === byName['أحمد علي حسين'] && g.column_id === m1.id)?.value === before, 'الاستيراد: لا يستبدل درجة مسجلة قبل التأكيد');
+    await page.getByText('استبدال', { exact: true }).last().click();
     await wait(800);
     grades = await db('grades');
     const gi = (n) => grades.find((g) => g.student_id === byName[n] && g.column_id === m1.id);
@@ -323,6 +323,119 @@ const ok = (cond, msg) => { console.log(cond ? '✓' : '✗', msg); if (!cond) f
   ok(bks.length && bks.every((b) => b.result.pass === 51), 'إعدادات الدرجات: حد النجاح ٥١ طُبّق على كل السجلات');
   const s3 = await page.evaluate(() => JSON.parse(localStorage.getItem('nahj.settings') || '{}'));
   ok(s3.prefs.passMark === 51, 'إعدادات الدرجات محفوظة');
+
+  // ٩) مادة ثانية للصف: سجلاتها مستقلة والطلاب والحضور مشتركون
+  const klass = (await db('classes'))[0];
+  await page.goto(base + `/class/new?id=${klass.id}&add=subject`, { waitUntil: 'networkidle' });
+  await wait(800);
+  await page.getByLabel('مادة أخرى 1').fill('الفيزياء');
+  await click('حفظ');
+  await wait(600);
+  ok((await db('classes'))[0].more_subjects?.[0] === 'الفيزياء', 'المواد: أُضيفت الفيزياء إلى الصف');
+  await page.goto(base + `/book/year?section=${sec.id}&subject=${encodeURIComponent('الفيزياء')}`, { waitUntil: 'networkidle' });
+  await wait(900);
+  await page.getByText(/^إنشاء السجلات/).first().click();
+  await wait(1000);
+  const withPhysics = await db('gradebooks');
+  const yearBooks = withPhysics.filter((b) => b.template === 'year' && b.section_id === sec.id);
+  ok(yearBooks.filter((b) => b.subject === 'الفيزياء').length === 8 && yearBooks.filter((b) => !b.subject).length === 8, 'المواد: ٨ سجلات للفيزياء و٨ للكيمياء');
+  ok((await db('students')).length === (await db('students')).filter((s) => s.section_id === sec.id).length, 'المواد: قائمة الطلاب واحدة');
+
+  // ١٠) المشاركة: ضغطة لكل من أجاب، وتراجع
+  await page.goto(base + `/activities?section=${sec.id}&subject=${encodeURIComponent('الفيزياء')}`, { waitUntil: 'networkidle' });
+  await wait(900);
+  await page.getByLabel('سجّل لـ أحمد علي حسين').click();
+  await wait(300);
+  await page.getByLabel('سجّل لـ زيد خالد').click();
+  await wait(700);
+  let pts = await db('points');
+  ok(pts.length === 2 && pts.every((x) => x.subject === 'الفيزياء' && x.value === 1), 'المشاركة: ضغطتان = نقطتان في مادة الفيزياء');
+  await click('تراجع');
+  await wait(700);
+  pts = await db('points');
+  ok(pts.length === 1 && pts[0].student_id === byName['أحمد علي حسين'], 'المشاركة: التراجع ألغى الأخيرة فقط');
+
+  // ١١) نشاط بدرجات: رقم، وغائب، ورقم أكبر من العظمى مرفوض
+  await page.goto(base + `/activities/edit?section=${sec.id}&subject=${encodeURIComponent('الفيزياء')}`, { waitUntil: 'networkidle' });
+  await wait(900);
+  await page.getByPlaceholder('مثال: حل تمارين الفصل الثاني').fill('تمارين الفصل الأول');
+  await click('واجب');
+  await click('حفظ وإدخال الدرجات');
+  await wait(900);
+  const cell = (n) => page.getByLabel(`درجة ${n}`, { exact: true });
+  await cell('أحمد علي حسين').fill('8'); await cell('أحمد علي حسين').press('Enter');
+  await wait(200);
+  await cell('زيد خالد').fill('غ'); await cell('زيد خالد').press('Enter');
+  await wait(200);
+  await cell('علي حسن كاظم').fill('12'); await cell('علي حسن كاظم').press('Enter');
+  await wait(300);
+  await cell('مصطفى كريم ناصر').click();
+  await wait(700);
+  const act = (await db('activities'))[0];
+  const am = (await db('activity_marks')).filter((m) => m.activity_id === act.id);
+  const amOf = (n) => am.find((m) => m.student_id === byName[n]);
+  ok(act.max === 10 && act.kind === 'homework' && act.subject === 'الفيزياء', 'النشاط: واجب من ١٠ في الفيزياء');
+  ok(amOf('أحمد علي حسين')?.value === 8 && amOf('زيد خالد')?.mark === 'absent' && !amOf('علي حسن كاظم'), 'النشاط: ٨ وغائب محفوظان، و١٢ مرفوضة');
+  await page.screenshot({ path: `${shots}/flow-activity.png` });
+
+  // ١٢) نقل الدرجة إلى سجل الدرجات بلا مساس بالموجود
+  const phys = yearBooks.filter((b) => b.subject === 'الفيزياء').sort((a, b) => a.ord - b.ord)[0];
+  const col10 = phys.columns.find((x) => x.kind === 'input' && x.max === 10);
+  const carry = async () => {
+    await page.goto(base + `/activities/carry?activity=${act.id}`, { waitUntil: 'networkidle' });
+    await wait(900);
+    await page.getByText(/^الإنشاء \((10|١٠)\)$/).first().click();
+    await wait(400);
+  };
+  await carry();
+  await page.getByText(/^نقل /).last().click();
+  await wait(800);
+  const carried = async () => (await db('grades')).filter((g) => g.gradebook_id === phys.id && g.column_id === col10.id);
+  let cg = await carried();
+  ok(cg.find((g) => g.student_id === byName['أحمد علي حسين'])?.value === 8 && cg.find((g) => g.student_id === byName['زيد خالد'])?.value === 0 && cg.length === 2, 'النقل: ٨ و٠ (غائب) كُتبتا، ومن لا درجة له بقي فارغاً');
+  await page.goto(base + `/activities/${act.id}`, { waitUntil: 'networkidle' });
+  await wait(800);
+  await cell('أحمد علي حسين').fill('5'); await cell('أحمد علي حسين').press('Enter');
+  await wait(600);
+  await carry();
+  ok((await page.getByText('لا درجات للنقل').count()) > 0 && (await carried()).find((g) => g.student_id === byName['أحمد علي حسين'])?.value === 8, 'النقل: الافتراضي لا يغيّر درجة موجودة');
+
+  // ١٣) حذف طالب ثم «تراجع»: تعود درجاته ونقاطه ونشاطاته
+  const mine = async () => { const id = byName['أحمد علي حسين']; const n = []; for (const t of ['grades', 'points', 'activity_marks', 'attendance']) n.push((await db(t)).filter((x) => x.student_id === id).length); return n.join(); };
+  const beforeDelete = await mine();
+  await page.goto(base + `/student/${byName['أحمد علي حسين']}`, { waitUntil: 'networkidle' });
+  await wait(800);
+  ok((await page.getByText('النشاطات والمشاركة').count()) > 0, 'ملف الطالب: بطاقة النشاطات والمشاركة');
+  await page.getByLabel('خيارات', { exact: true }).click();
+  await wait(400);
+  await click('حذف الطالب');
+  await page.getByText('حذف', { exact: true }).last().click();
+  await wait(700);
+  const gone = await mine();
+  await click('تراجع');
+  await wait(800);
+  ok(gone === '0,0,0,0' && (await mine()) === beforeDelete && beforeDelete !== gone, `الحذف ثم التراجع: عاد الطالب بكل ما له (${beforeDelete})`);
+
+  // ١٤) القرعة تسجّل النقطة مرة واحدة
+  await page.goto(base + '/picker', { waitUntil: 'networkidle' });
+  await wait(800);
+  await page.getByText('الرابع العلمي أ', { exact: true }).first().click();
+  await click('اختر طالباً');
+  await wait(1800);
+  const beforePick = (await db('points')).length;
+  await page.getByText(/^أجاب (\+1|\+١|1\+|١\+)$/).first().click();
+  await wait(600);
+  ok((await db('points')).length === beforePick + 1 && (await page.getByText(/^سُجّل:/).count()) === 1, 'القرعة: نقطة واحدة سُجّلت');
+
+  // ١٥) تسمية المادة الأساسية: سجلاتها تتبعها ولا يتغير شيء من الفيزياء
+  await page.goto(base + `/class/new?id=${klass.id}`, { waitUntil: 'networkidle' });
+  await wait(800);
+  await click('اجعلها المادة الأساسية');
+  await click('حفظ');
+  await wait(800);
+  const swapped = (await db('gradebooks')).filter((b) => b.template === 'year');
+  const k2 = (await db('classes'))[0];
+  ok(k2.subject === 'الفيزياء' && k2.more_subjects[0] === 'الكيمياء' && swapped.filter((b) => !b.subject).every((b) => yearBooks.find((y) => y.id === b.id)?.subject === 'الفيزياء') && swapped.filter((b) => b.subject === 'الكيمياء').length === 8, 'المواد: تبديل الأساسية أبقى كل سجل تحت مادته');
 
   ok(errors.length === 0, `بلا أخطاء JavaScript ${errors.length ? errors.join(' | ') : ''}`);
   await browser.close();

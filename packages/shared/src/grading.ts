@@ -42,6 +42,8 @@ export const COMPONENT_PRESETS: { key: string; label: string; items: Component[]
   { key: 'w80', label: 'تحريري 80 · شفهي 20', items: [{ name: 'التحريري', max: 80 }, { name: 'الشفهي', max: 20 }] },
   { key: 'w60d', label: 'تحريري 60 · شفهي 20 · يومي 20', items: [{ name: 'التحريري', max: 60 }, { name: 'الشفهي', max: 20 }, { name: 'اليومي', max: 20 }] },
   { key: 'w100', label: 'درجة واحدة من 100', items: [{ name: 'الدرجة', max: 100 }] },
+  { key: 'p10', label: 'درجة واحدة من 10', items: [{ name: 'الدرجة', max: 10 }] },
+  { key: 'p73', label: 'تحريري 7 · شفهي 3', items: [{ name: 'التحريري', max: 7 }, { name: 'الشفهي', max: 3 }] },
 ];
 
 const col = (name: string, max: number, extra: Partial<GradeColumn> = {}): GradeColumn => ({
@@ -210,6 +212,12 @@ export const TEMPLATES: TemplateDef[] = [
     build: () => monthBook([{ name: 'الدرجة', max: 100 }]),
   },
 ];
+
+/** قالب الحقول الافتراضي: الابتدائية من ١٠، والباقي من ١٠٠ */
+export function defaultComponents(stage?: string | null): Component[] {
+  const p = stage === 'primary' ? COMPONENT_PRESETS.find((x) => x.key === 'p10')! : COMPONENT_PRESETS[0];
+  return p.items.map((x) => ({ ...x }));
+}
 
 /** ينسخ أعمدة سجل بمعرّفات جديدة (لإنشاء نفس السجل لشعبة أخرى) مع تحديث المعادلات */
 export function cloneColumns(columns: GradeColumn[], result: ResultRule): { columns: GradeColumn[]; result: ResultRule } {

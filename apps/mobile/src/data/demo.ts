@@ -1,8 +1,10 @@
 /** بيانات تجريبية واقعية (لتجربة التطبيق ولقطات الموقع) */
 import { COMPONENT_PRESETS, DEFAULT_TIMETABLE, gradeId, isoDay, schoolYear, sortArabic, TEMPLATES, uuid, type AttendanceStatus } from '@nahj/shared';
-import { get, insert, insertMany, setSettings, upsertMany, where } from './db';
+import { get, insert, insertMany, setSettings, update, upsertMany, where } from './db';
 import { createYearSet } from './grades';
-import { attendanceId } from './queries';
+import { addPoint, createActivity } from './activities';
+import { attendanceId, studentsOf } from './queries';
+import { applySubjects } from './subjects';
 
 const FIRST = ['أحمد', 'علي', 'حسين', 'محمد', 'مصطفى', 'عباس', 'حسن', 'زيد', 'يوسف', 'كرار', 'مرتضى', 'عبد الله', 'سجاد', 'أمير', 'حيدر', 'منتظر', 'باقر', 'جعفر', 'ياسر', 'عمر', 'إبراهيم', 'قاسم', 'سيف', 'مهدي', 'محمد رضا', 'أنور', 'فاضل', 'نور الدين'];
 const FATHER = ['جاسم', 'كاظم', 'عادل', 'كريم', 'ناصر', 'فاضل', 'قاسم', 'سعد', 'رحيم', 'هادي', 'صباح', 'ماجد', 'رياض', 'نبيل', 'خالد', 'سلمان', 'عدنان', 'طالب', 'جبار', 'فلاح'];
@@ -98,7 +100,36 @@ export function seedDemo() {
     steps: 'مراجعة القانون الأول (5 د)\nالتجربة العملية (15 د)\nاستنتاج العلاقة وحل مثالين (20 د)',
     evaluation: 'سؤالان شفهيان وتمرين على السبورة', homework: 'أسئلة الفصل 1–4 صفحة 42',
   });
+  seedSubjects(classes[0].id, sections[0].id, sections[1].id, r);
   return { classes: classes.length, sections: sections.length };
+}
+
+/** مادة ثانية لشعبة واحدة، ونشاطات بدرجاتها ونقاط مشاركة (بعد كل ما سبق كي لا تتغير أرقامه) */
+function seedSubjects(classId: string, sectionId: string, otherId: string, r: () => number) {
+  applySubjects(classId, [{ from: 'الفيزياء', name: 'الفيزياء' }, { name: 'الرياضيات' }]);
+  update('sections', otherId, { subjects: ['الفيزياء'] });
+  const students = studentsOf(sectionId);
+  const [mathId] = createYearSet([sectionId], { components: COMPONENT_PRESETS[1].items }, 'الرياضيات');
+  const math = get('gradebooks', mathId)!;
+  upsertMany('grades', students.flatMap((s) => math.columns.filter((x) => x.kind === 'input').map((col) => ({
+    id: gradeId(math.id, s.id, col.id), data: { gradebook_id: math.id, student_id: s.id, column_id: col.id, value: Math.round(col.max * (0.4 + r() * 0.6)), mark: null },
+  }))));
+  insert('slots', { day: 1, period: 5, section_id: sectionId, subject: 'الرياضيات', room: 'القاعة 3' });
+  const ago = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
+  const acts = [
+    { title: 'حل تمارين الفصل الأول', kind: 'homework' as const, max: 10, date: ago(9), due: ago(6) },
+    { title: 'تقرير عن قوانين الحركة', kind: 'report' as const, max: 20, date: ago(5), due: null },
+    { title: 'تجربة السطح المائل', kind: 'activity' as const, max: 10, date: ago(2), due: null },
+  ].map((a) => createActivity([sectionId], { ...a, note: null, counted: true, subject: 'الفيزياء' })[0]);
+  upsertMany('activity_marks', acts.flatMap((a, ai) => students.slice(0, ai === 2 ? 15 : students.length).map((s) => {
+    const x = r();
+    const mark = x < 0.07 ? 'missing' as const : null;
+    return { id: `${a.id}|${s.id}`, data: { activity_id: a.id, student_id: s.id, value: mark ? null : Math.round(a.max * (0.5 + r() * 0.5)), mark } };
+  })));
+  for (let i = 0; i < 25; i++) {
+    const good = r() > 0.25;
+    addPoint({ studentId: students[Math.floor(r() * students.length)].id, sectionId, subject: 'الفيزياء', value: good ? 1 : 0, reason: good ? 'answer' : 'missed', date: ago(Math.floor(r() * 8)) });
+  }
 }
 
 function insertedBook(group: string, title: string) {

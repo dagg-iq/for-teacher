@@ -3,6 +3,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { ColumnTools } from '@/components/column-tools';
 import { Icon } from '@/components/icon';
 import { Pill } from '@/components/kit';
 import { PressScale, tap } from '@/components/motion';
@@ -40,6 +41,7 @@ export default function BookScreen() {
   const [rename, setRename] = useState(false);
   const [copy, setCopy] = useState(false);
   const [moveSubject, setMoveSubject] = useState(false);
+  const [tools, setTools] = useState(false);
   // السجل وصل متأخراً (مزامنة) أو حُذف العمود المختار: نختار أول عمود ناقص مرة واحدة
   useEffect(() => {
     if (!book || inputs.some((c) => c.id === col)) return;
@@ -118,6 +120,7 @@ export default function BookScreen() {
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <SheetItem icon="excel" label="تصدير Excel" onPress={() => { setMenu(false); run(() => exportBookXlsx(book.id)); }} />
         {inputs.length ? <SheetItem icon="upload" label="استيراد درجات من Excel" onPress={() => { setMenu(false); router.push(`/book/import?id=${book.id}`); }} /> : null}
+        {inputs.length && rows.length ? <SheetItem icon="formula" label="أدوات العمود (ملء الفارغ، إضافة درجات)" onPress={() => { setMenu(false); setTools(true); }} /> : null}
         <SheetItem icon="print" label="طباعة / PDF" onPress={() => { setMenu(false); router.push(`/print?kind=book&id=${book.id}`); }} />
         {!book.group_id ? <SheetItem icon="copy" label="نسخ السجل لشعبة أخرى" onPress={() => { setMenu(false); setCopy(true); }} /> : null}
         {hasSubjects(book.section_id) ? <SheetItem icon="book" label={`المادة: ${subjectOf(book)} — تغيير`} onPress={() => { setMenu(false); setMoveSubject(true); }} /> : null}
@@ -126,6 +129,7 @@ export default function BookScreen() {
         <SheetItem icon="lock" label={book.archived ? 'إرجاع من الأرشيف' : 'أرشفة'} onPress={() => { setMenu(false); update('gradebooks', book.id, { archived: !book.archived }); toast(book.archived ? 'أُرجع السجل' : 'أُرشف السجل'); }} />
         <SheetItem icon="trash" label="حذف السجل" danger onPress={() => { setMenu(false); del(); }} />
       </Sheet>
+      {tools ? <ColumnTools bookId={book.id} columns={inputs} start={activeCol?.id} rows={rows} onClose={() => setTools(false)} /> : null}
       <RenameSheet visible={rename} onClose={() => setRename(false)} id={book.id} />
       <Sheet visible={moveSubject} onClose={() => setMoveSubject(false)}>
         <T display size={22}>مادة السجل</T>

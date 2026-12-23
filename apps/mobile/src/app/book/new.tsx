@@ -1,4 +1,4 @@
-import { arDigits, cloneColumns, COMPONENT_PRESETS, countSections, sameSubject, schoolYear, subjectKey, TEMPLATES, uniqueSubjects, type Component, type TemplateDef } from '@nahj/shared';
+import { arDigits, cloneColumns, countSections, defaultComponents, sameSubject, schoolYear, subjectKey, TEMPLATES, uniqueSubjects, type Component, type TemplateDef } from '@nahj/shared';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -20,7 +20,7 @@ export default function NewBook() {
   const { c, surface } = useTheme();
   const [tpl, setTpl] = useState<TemplateDef | null>(null);
   const [title, setTitle] = useState('');
-  const [components, setComponents] = useState<Component[]>(COMPONENT_PRESETS[0].items.map((x) => ({ ...x })));
+  const [components, setComponents] = useState<Component[]>(defaultComponents(sectionClass(section)?.stage));
   const [picked, setPicked] = useState<string[]>(section ? [section] : []);
   const sections = useQuery(() => allSections().map((s) => ({ s, n: count('students', (x) => x.section_id === s.id) })));
 

@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { Ring } from '@/components/kit';
 import { tap } from '@/components/motion';
 import { Button, Chip, Header, Row, Screen, T } from '@/components/ui';
+import { setTimerAlert } from '@/lib/notify';
 import { say } from '@/lib/speech';
 import { useTheme } from '@/lib/theme';
 
@@ -26,17 +27,19 @@ export default function Timer() {
       const l = Math.max(0, Math.round((endAt.current - Date.now()) / 1000));
       setLeft(l);
       if (l <= 60 && l > 55 && total > 120 && !warned.current) { warned.current = true; say('بقيت دقيقة واحدة'); }
-      if (l <= 0) { setRunning(false); tap('success'); say('انتهى الوقت'); }
+      if (l <= 0) { setTimerAlert(null); setRunning(false); tap('success'); say('انتهى الوقت'); }
     }, 250);
     return () => clearInterval(t);
   }, [running, total]);
-  const choose = (m: number) => { setRunning(false); setTotal(m * 60); setLeft(m * 60); };
+  useEffect(() => () => setTimerAlert(null), []);
+  const choose = (m: number) => { setTimerAlert(null); setRunning(false); setTotal(m * 60); setLeft(m * 60); };
   const toggle = () => {
-    if (running) { setRunning(false); return; }
+    if (running) { setTimerAlert(null); setRunning(false); return; }
     const l = left > 0 ? left : total;
     setLeft(l);
     endAt.current = Date.now() + l * 1000;
     warned.current = l <= 60;
+    setTimerAlert(endAt.current);
     setRunning(true);
     tap('medium');
   };
@@ -56,7 +59,7 @@ export default function Timer() {
         {PRESETS.map((m) => <Chip key={m} label={`${arDigits(m)} د`} active={total === m * 60} onPress={() => choose(m)} />)}
       </Row>
       <Row gap={10}>
-        <Button title="إعادة" icon="refresh" variant="secondary" onPress={() => { setRunning(false); setLeft(total); }} />
+        <Button title="إعادة" icon="refresh" variant="secondary" onPress={() => { setTimerAlert(null); setRunning(false); setLeft(total); }} />
         <Button title={running ? 'إيقاف مؤقت' : done ? 'ابدأ من جديد' : 'ابدأ'} icon={running ? 'clock' : 'play'} style={{ flex: 1 }} onPress={toggle} />
       </Row>
     </Screen>
