@@ -10,7 +10,7 @@ import type { Grade, GradeColumn, Student } from './types';
 import { parseCommand, parseSpokenNumber } from './voice';
 
 const t = '2026-01-01T00:00:00Z';
-const st = (id: string, name: string): Student => ({ id, name, section_id: 's', created_at: t, updated_at: t });
+const st = (id: string, name: string): Student => ({ id, name, sort: 0, section_id: 's', created_at: t, updated_at: t });
 const g = (student_id: string, column_id: string, value: number | null, mark: Grade['mark'] = null): Grade => ({ id: `${student_id}${column_id}`, gradebook_id: 'b', student_id, column_id, value, mark, created_at: t, updated_at: t });
 
 describe('الدرجة غير المكتملة', () => {
